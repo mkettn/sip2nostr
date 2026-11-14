@@ -55,14 +55,14 @@ public class AudioDeliveryBackendTests
             var authEvent = Event.FromJson(authEventJson);
             Assert.True(authEvent.Verify());
             Assert.Equal(24242, authEvent.Kind().AsU16());
-            var authTags = authEvent.Tags().ToVec();
-            Assert.Contains(authTags, t => t.AsVec() is ["t", "upload"]);
+            var authTags = authEvent.Tags();
+            Assert.Contains(authTags, t => t.ToVec() is ["t", "upload"]);
             var expectedHash = Convert.ToHexString(SHA256.HashData(server.ReceivedBody!)).ToLowerInvariant();
-            Assert.Contains(authTags, t => t.AsVec() is ["x", var hash] && hash == expectedHash);
+            Assert.Contains(authTags, t => t.ToVec() is ["x", var hash] && hash == expectedHash);
 
             // Tags carry enough to decrypt the uploaded blob back to the
             // original recording.
-            var flatTags = tags.Select(t => t.AsVec()).ToList();
+            var flatTags = tags.Select(t => t.ToVec()).ToList();
             var keyHex = Assert.Single(flatTags, t => t[0] == "decryption-key")[1];
             var nonceHex = Assert.Single(flatTags, t => t[0] == "decryption-nonce")[1];
             var xHex = Assert.Single(flatTags, t => t[0] == "x")[1];

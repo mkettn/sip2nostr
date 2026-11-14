@@ -228,8 +228,9 @@ or `FileMessage`) is part of each call's result rather than a fixed
 per-backend property, because `TranscribedTextDeliveryBackend` returns
 either one depending on whether a given call ends up delegating to its
 Blossom fallback. `VoicemailSender` reads `Kind` to decide whether to
-call `Client.SendPrivateMsgTo` (kind 14) or build and gift-wrap a kind 15
-rumor itself (`Client.GiftWrapTo`) - the only thing it depends on the
+call `NostrSdkMethods.Nip17MakePrivateMsgAsync` (kind 14) or build and
+gift-wrap a kind 15 rumor itself (`NostrSdkMethods.Nip59MakeGiftWrapAsync`)
+before sending it with `Client.SendEvent` - the only thing it depends on the
 delivery backend for; it doesn't otherwise know or care which backend
 it's holding, and owns disposing it alongside its own worker. `Program.cs`
 passes the same backend instance's `RequiresPcm` to `VoicemailSink`
@@ -481,19 +482,19 @@ so there's no engine selection setting - just its own requirements:
     process, so encoding needs nothing installed on the host beyond
     what `install.sh` already puts there). The
     backend's result `Kind` decides how it's sent: `PrivateMessage`
-    (`TranscribedTextDeliveryBackend`, `FileDeliveryBackend`) calls
-    `Client.SendPrivateMsgTo(relayUrls, ...)` - NIP-17: rumor, seal, gift
-    wrap, and publish all handled by `Nostr.Sdk`; `FileMessage`
+    (`TranscribedTextDeliveryBackend`, `FileDeliveryBackend`) builds the
+    rumor, seal, and gift wrap via
+    `NostrSdkMethods.Nip17MakePrivateMsgAsync`; `FileMessage`
     (`AudioDeliveryBackend`) instead builds a kind 15 `EventBuilder`
     rumor from the backend's `Content`/`Tags` directly and gift-wraps it
-    itself (`Client.GiftWrapTo`), since `SendPrivateMsgTo` only ever
-    builds a kind 14 rumor. Either way the target is exactly the relay
-    set (`[voicemail].dm_relays`, or `[nostr].relays` as a fallback) this
-    batch just connected to - `SendPrivateMsgTo`/`GiftWrapTo`'s `...To`
-    overloads are used explicitly rather than the plain ones so the
-    relays published to are always the same ones just verified reachable,
-    rather than Nostr.Sdk's own separate NIP-17 relay-discovery landing
-    on a different set. Unlike the NIP-AC signaling wrap `NostrSignalingClient`
+    itself (`NostrSdkMethods.Nip59MakeGiftWrapAsync`), since
+    `Nip17MakePrivateMsgAsync` only ever builds a kind 14 rumor. Either
+    way the resulting gift wrap is published with `Client.SendEvent`,
+    targeting exactly the relay set (`[voicemail].dm_relays`, or
+    `[nostr].relays` as a fallback) this batch just connected to
+    (`SendEventTarget.To(connectedRelays)`) rather than Nostr.Sdk's own
+    separate NIP-17 relay-discovery landing on a different set. Unlike
+    the NIP-AC signaling wrap `NostrSignalingClient`
     uses for call offer/answer/ICE, a voicemail should be readable by any
     NIP-17-capable client, not just NosCall. The returned
     `SendEventOutput` is checked (shared `PublishOutcome.ThrowIfFailed`

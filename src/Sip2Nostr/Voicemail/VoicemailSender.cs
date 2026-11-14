@@ -135,14 +135,13 @@ public sealed class VoicemailSender : IAsyncDisposable
         // [nostr].enabled (see Program.cs) - the same condition
         // ConfigLoader validated bridge_nsec/target_npub under.
         var bridgeKeys = Keys.Parse(_nostrConfig.BridgeNsec!);
-        var bridgePublicKey = bridgeKeys.PublicKey();
         var targetPubkey = PublicKey.Parse(_nostrConfig.TargetNpub!);
         var relayUrls = (_voicemailConfig.DmRelays.Count > 0 ? _voicemailConfig.DmRelays : _nostrConfig.Relays)
             .Select(RelayUrl.Parse)
             .ToList();
 
         _logger.Information("Connecting to send {Count} prepared job(s).", preparedJobs.Count);
-        var client = new ClientBuilder().Signer(NostrSigner.Keys(bridgeKeys)).Build();
+        var client = new ClientBuilder().Build();
         try
         {
             var connectedRelays = await RelayConnector.ConnectAsync(client, relayUrls, ConnectTimeout, _logger);
@@ -162,7 +161,7 @@ public sealed class VoicemailSender : IAsyncDisposable
                     break;
                 }
 
-                await SendPreparedJobSafeAsync(client, bridgePublicKey, targetPubkey, connectedRelays, prepared).ConfigureAwait(false);
+                await SendPreparedJobSafeAsync(client, bridgeKeys, targetPubkey, connectedRelays, prepared).ConfigureAwait(false);
             }
         }
         finally
@@ -201,28 +200,32 @@ public sealed class VoicemailSender : IAsyncDisposable
         }
     }
 
-    private async Task SendPreparedJobSafeAsync(Client client, PublicKey bridgePublicKey, PublicKey targetPubkey, List<RelayUrl> connectedRelays, PreparedJob prepared)
+    private async Task SendPreparedJobSafeAsync(Client client, Keys bridgeKeys, PublicKey targetPubkey, List<RelayUrl> connectedRelays, PreparedJob prepared)
     {
         try
         {
             // FileMessage (AudioDeliveryBackend) needs a kind 15 rumor
             // built and gift-wrapped directly - Content is a file URL,
-            // not message text, so SendPrivateMsgTo's kind 14 rumor (used
-            // for every other backend) doesn't apply here. NIP-17 requires
-            // a "p" tag naming the receiver on the rumor itself (both kind
-            // 14 and kind 15) so a client can tell which conversation a
-            // decrypted rumor belongs to - SendPrivateMsgTo's own rumor
-            // builder adds that for us, but building the kind 15 rumor by
-            // hand means adding it explicitly here instead.
-            var output = prepared.Kind == VoicemailContentKind.FileMessage
-                ? await client.GiftWrapTo(
-                    connectedRelays,
+            // not message text, so Nip17MakePrivateMsg's kind 14 rumor
+            // (used for every other backend) doesn't apply here. NIP-17
+            // requires a "p" tag naming the receiver on the rumor itself
+            // (both kind 14 and kind 15) so a client can tell which
+            // conversation a decrypted rumor belongs to -
+            // Nip17MakePrivateMsg's own rumor builder adds that for us, but
+            // building the kind 15 rumor by hand means adding it
+            // explicitly here instead.
+            var wrapEvent = prepared.Kind == VoicemailContentKind.FileMessage
+                ? await NostrSdkMethods.Nip59MakeGiftWrapAsync(
+                    bridgeKeys,
                     targetPubkey,
                     new EventBuilder(new Kind(15), prepared.Content)
                         .Tags([.. prepared.Tags, Tag.PublicKey(targetPubkey)])
-                        .Build(bridgePublicKey),
+                        .FinalizeUnsigned(bridgeKeys.PublicKey()),
+                    null,
                     [])
-                : await client.SendPrivateMsgTo(connectedRelays, targetPubkey, prepared.Content, prepared.Tags);
+                : await NostrSdkMethods.Nip17MakePrivateMsgAsync(bridgeKeys, targetPubkey, prepared.Content, null, prepared.Tags.ToArray());
+
+            var output = await client.SendEvent(wrapEvent, target: SendEventTarget.To(connectedRelays.ToArray()));
             PublishOutcome.ThrowIfFailed(_logger, prepared.Description, output);
 
             _logger.Information(
