@@ -1,5 +1,4 @@
 using Sip2Nostr.Config;
-using Sip2Nostr.Shared;
 using Xunit;
 
 namespace Sip2Nostr.Tests;
@@ -56,8 +55,8 @@ public class ConfigLoaderTests
             Assert.False(config.Voicemail.Enabled);
             Assert.Equal("file", config.Voicemail.Delivery);
             Assert.Equal("{timestamp}-{caller}.opus", config.Voicemail.RecordingFilename);
-            Assert.Equal(VoicemailBudget.MaxRecordingSeconds, config.Voicemail.MaxRecordingSeconds);
-            Assert.Equal(VoicemailBudget.OpusResamplerQuality, config.Voicemail.OpusResamplerQuality);
+            Assert.Equal(600, config.Voicemail.MaxRecordingSeconds);
+            Assert.Equal(5, config.Voicemail.OpusResamplerQuality);
             Assert.Empty(config.Voicemail.BlossomServers);
             Assert.Equal(15, config.WebRtc.ConnectionLossGraceSeconds);
         }
@@ -519,7 +518,7 @@ public class ConfigLoaderTests
     [Fact]
     public void Load_MaxRecordingSecondsAboveCeiling_Throws()
     {
-        var toml = $"{MinimalValidToml}\n\n[voicemail]\nenabled = true\nmax_recording_seconds = {VoicemailBudget.MaxRecordingSecondsCeiling + 1}\n";
+        var toml = $"{MinimalValidToml}\n\n[voicemail]\nenabled = true\nmax_recording_seconds = {ConfigLoader.MaxRecordingSecondsCeiling + 1}\n";
         var path = WriteTempConfig(toml);
         try
         {
@@ -535,12 +534,12 @@ public class ConfigLoaderTests
     [Fact]
     public void Load_MaxRecordingSecondsAtCeiling_Succeeds()
     {
-        var toml = $"{MinimalValidToml}\n\n[voicemail]\nmax_recording_seconds = {VoicemailBudget.MaxRecordingSecondsCeiling}\n";
+        var toml = $"{MinimalValidToml}\n\n[voicemail]\nmax_recording_seconds = {ConfigLoader.MaxRecordingSecondsCeiling}\n";
         var path = WriteTempConfig(toml);
         try
         {
             var config = ConfigLoader.Load(path);
-            Assert.Equal(VoicemailBudget.MaxRecordingSecondsCeiling, config.Voicemail.MaxRecordingSeconds);
+            Assert.Equal(ConfigLoader.MaxRecordingSecondsCeiling, config.Voicemail.MaxRecordingSeconds);
         }
         finally
         {

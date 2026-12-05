@@ -26,8 +26,9 @@ voice.
 Default to no comments. Add one only when the *why* isn't obvious from
 the code - a hidden constraint, a subtle invariant, a workaround, a
 non-obvious ordering requirement. Never restate what the next line
-already says. `src/Sip2Nostr/Shared/VoicemailBudget.cs` is a deliberate
-exception: its constants encode a NIP-44 size derivation that has to be
+already says. `MaxTranscriptBytes` in
+`src/Sip2Nostr/Voicemail/TranscribedTextDeliveryBackend.cs` is a
+deliberate exception: it encodes a NIP-44 size derivation that has to be
 written down somewhere.
 
 ### Respect the call pipeline's invariants
@@ -61,7 +62,8 @@ raised, not only inside `ConfigLoader` itself.
 ### Never trust a duration/count heuristic for an output-size budget
 
 When an encoded/transcribed/generated output has to fit a real size
-limit (see `src/Sip2Nostr/Shared/VoicemailBudget.cs`), check the actual
+limit (see `MaxTranscriptBytes` in
+`src/Sip2Nostr/Voicemail/TranscribedTextDeliveryBackend.cs`), check the actual
 output's size against the budget and fail loudly if it doesn't fit.
 Don't assume a duration or input-size cap keeps the output small.
 

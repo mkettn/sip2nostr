@@ -222,13 +222,13 @@ public sealed class VoicemailConfig
     public int RingTimeoutSeconds { get; init; } = 20;
 
     [property: TomlPropertyName("max_recording_seconds")]
-    public int MaxRecordingSeconds { get; init; } = Sip2Nostr.Shared.VoicemailBudget.MaxRecordingSeconds;
+    public int MaxRecordingSeconds { get; init; } = 600;
 
     // Passed to Concentus.Oggfile.OpusOggWriteStream's resamplerQuality
     // parameter when encoding a recording - ConfigLoader rejects anything
     // outside Concentus' own 0-10 range.
     [property: TomlPropertyName("opus_resampler_quality")]
-    public int OpusResamplerQuality { get; init; } = Sip2Nostr.Shared.VoicemailBudget.OpusResamplerQuality;
+    public int OpusResamplerQuality { get; init; } = 5;
 
     // Optional. Same format rules as [sip].test_sound: raw 8 kHz 16-bit PCM
     // works directly, mono Opus (.opus) is decoded in-process. Falls back

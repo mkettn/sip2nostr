@@ -9,6 +9,9 @@ namespace Sip2Nostr.Config;
 
 public static class ConfigLoader
 {
+    // A memory limit on the PCM VoicemailStage buffers while recording; see docs/voicemail.md.
+    public const int MaxRecordingSecondsCeiling = 3600;
+
     public static AppConfig Load(string path)
     {
         if (!File.Exists(path))
@@ -88,11 +91,11 @@ public static class ConfigLoader
                     $"[voicemail].ring_timeout_seconds must be greater than 0, got {config.Voicemail.RingTimeoutSeconds}.");
             }
 
-            if (config.Voicemail.MaxRecordingSeconds is <= 0 or > VoicemailBudget.MaxRecordingSecondsCeiling)
+            if (config.Voicemail.MaxRecordingSeconds is <= 0 or > MaxRecordingSecondsCeiling)
             {
                 throw new ConfigurationException(
                     "[voicemail].max_recording_seconds must be greater than 0 and at most " +
-                    $"{VoicemailBudget.MaxRecordingSecondsCeiling}, got {config.Voicemail.MaxRecordingSeconds}.");
+                    $"{MaxRecordingSecondsCeiling}, got {config.Voicemail.MaxRecordingSeconds}.");
             }
 
             if (config.Voicemail.OpusResamplerQuality is < 0 or > 10)

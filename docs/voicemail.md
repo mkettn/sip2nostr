@@ -193,7 +193,7 @@ failing to start or trying to inline the recording:
   plain text instead. Transcribing the original PCM instead of a
   lossy-recompressed copy avoids feeding whisper.cpp audio that's already
   been through 8 kbps Opus once. The transcript is checked against
-  `VoicemailBudget.MaxTranscriptBytes` (40,000 bytes) at send time - a
+  `TranscribedTextDeliveryBackend.MaxTranscriptBytes` (40,000 bytes) at send time - a
   transcript is normally tiny compared to that, but whisper.cpp can fall
   into a repetition loop on silence or noise and produce far more text
   than any real voicemail would, so the check guards against that rather
@@ -336,8 +336,7 @@ so there's no engine selection setting - just its own requirements:
     what pads the trailing frame, writes the end-of-stream page, and
     flushes, and `leaveOpen` keeps the underlying `MemoryStream` readable
     afterwards. `OpusCodec.Encode`'s `resamplerQuality` argument is
-    `[voicemail].opus_resampler_quality` (default 5, `VoicemailBudget.
-    OpusResamplerQuality` - Concentus rejects anything outside 0-10, and
+    `[voicemail].opus_resampler_quality` (default 5 - Concentus rejects anything outside 0-10, and
     `ConfigLoader` checks that at startup too); `OpusOggWriteStream` only
     consults it to build a resampler for when its own input and encoder
     sample rates differ, which they never do here (`Encode` always passes
@@ -386,13 +385,13 @@ so there's no engine selection setting - just its own requirements:
     config loading - an unchecked bad value would otherwise surface deep
     inside `Task.Delay` as every call being silently routed to voicemail
     with a misleading "signaling failed" log line. `max_recording_seconds`
-    is also rejected there if it exceeds `Shared/VoicemailBudget.cs`'s
-    `MaxRecordingSecondsCeiling` (3600s; an order-of-magnitude memory budget:
-    8 kHz mono 16-bit PCM is 16,000 bytes/s, so an hour is ~57.6 MB in
-    `VoicemailStage`'s buffer before list growth or the copy
+    is also rejected there if it exceeds
+    `ConfigLoader.MaxRecordingSecondsCeiling` (3600s; an order-of-magnitude
+    memory budget: 8 kHz mono 16-bit PCM is 16,000 bytes/s, so an hour is
+    ~57.6 MB in `VoicemailStage`'s buffer before list growth or the copy
     `VoicemailAudioJob.Samples` keeps in the send queue) - a single
-    ceiling regardless of `delivery`, since neither mode inlines the recording in the DM: it's
-    purely a sanity limit on how much PCM `VoicemailStage` buffers in memory
+    ceiling regardless of `delivery`, since neither mode inlines the
+    recording in the DM: it's purely a sanity limit on how much PCM `VoicemailStage` buffers in memory
     while recording, not a size budget, so a value that would buffer more
     than intended fails at startup rather than only after a caller has
     already left a message. Whether the configured `delivery` mode's own
@@ -404,7 +403,7 @@ so there's no engine selection setting - just its own requirements:
     Delivery backends above); what *is* still checked is whether a present
     `[voicemail].transcription_model_path` or `[voicemail].blossom_servers`
     entry is itself well-formed. `[voicemail].opus_resampler_quality`
-    (default `VoicemailBudget.OpusResamplerQuality`, 5) is validated
+    (default 5) is validated
     against the `0`-`10` range Concentus itself enforces (see the
     `VoicemailStage.cs` bullet above) - checking it here means a bad value
     fails at startup, not on the first voicemail encoded.

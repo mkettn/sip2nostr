@@ -1,7 +1,6 @@
 using System.Text;
 using Nostr.Sdk;
 using Serilog;
-using Sip2Nostr.Shared;
 
 namespace Sip2Nostr.Voicemail;
 
@@ -29,6 +28,17 @@ public sealed class TranscribedTextDeliveryBackend(
     IVoicemailDeliveryBackend? audioFallback,
     ILogger logger) : IVoicemailDeliveryBackend
 {
+    // The rumor's JSON has ~40,960 bytes of padded-length budget after
+    // NIP-44's own plaintext cap and the seal layer's overhead. A transcript
+    // isn't base64-embedded, so this is a direct UTF-8 byte budget for the
+    // transcript text itself, after rumor JSON overhead.
+    //
+    // 40,000 + the surrounding prose/tags below (~92 bytes) + rumor JSON
+    // overhead (~352 bytes) leaves only ~500 bytes of headroom under the
+    // 40,960 bucket. Widening the prose prefix or adding tags needs this
+    // constant revisited, not just assumed to still fit.
+    private const int MaxTranscriptBytes = 40_000;
+
     public bool RequiresPcm => true;
 
     public async Task<(string Content, List<Tag> Tags, string Description, VoicemailContentKind Kind)> BuildContentAsync(VoicemailAudioJob job, CancellationToken ct)
@@ -41,10 +51,10 @@ public sealed class TranscribedTextDeliveryBackend(
         }
 
         var transcriptBytes = Encoding.UTF8.GetByteCount(text);
-        if (transcriptBytes > VoicemailBudget.MaxTranscriptBytes)
+        if (transcriptBytes > MaxTranscriptBytes)
         {
             throw new InvalidOperationException(
-                $"Transcript is {transcriptBytes} bytes, over the {VoicemailBudget.MaxTranscriptBytes}-byte NIP-17 budget; sending it would fail.");
+                $"Transcript is {transcriptBytes} bytes, over the {MaxTranscriptBytes}-byte NIP-17 budget; sending it would fail.");
         }
 
         var content =

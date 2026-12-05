@@ -16,6 +16,8 @@ public sealed class VoicemailStage(
     string configDirectory,
     ILogger logger) : ICallStage
 {
+    private const int OpusBitrateBps = 8000;
+
     public async Task<StageResult> RunAsync(Call call, CancellationToken ct)
     {
         try
@@ -161,7 +163,7 @@ public sealed class VoicemailStage(
 
     private async Task<string> SaveRecordingAsync(short[] samples, int sampleRate, string callId, string callerNumber)
     {
-        var opusBytes = OpusCodec.Encode(samples, sampleRate, VoicemailBudget.OpusBitrateBps, voicemailConfig.OpusResamplerQuality);
+        var opusBytes = OpusCodec.Encode(samples, sampleRate, OpusBitrateBps, voicemailConfig.OpusResamplerQuality);
         var recordingsDir = Path.IsPathRooted(voicemailConfig.RecordingsDir)
             ? voicemailConfig.RecordingsDir
             : Path.GetFullPath(Path.Combine(configDirectory, voicemailConfig.RecordingsDir));
