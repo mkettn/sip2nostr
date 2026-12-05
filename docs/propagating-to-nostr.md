@@ -198,10 +198,10 @@ stage's own shutdown-path hangup, hangs off that one discarded task -
 actually finished.
 
 `CallPipeline.DrainAsync(TimeSpan grace)` closes that gap: `HandleAsync` keeps
-the task of the current call (there's only ever one at a time), and
+the task of every call in flight, and
 `Program.cs` calls `DrainAsync` right after its own shutdown `Task.Delay`
 returns - before `source`/`voicemailSender` are disposed, before the log
-is flushed - so an in-flight call gets up to `grace` (5s) to finish
+is flushed - so the calls in flight get up to `grace` (5s) together to finish
 publishing its hangup, or a `VoicemailStage` recording gets a chance to
 finish saving, before the resources it depends on go away underneath it.
 A no-op when nothing's in flight, which is the common case for a shutdown

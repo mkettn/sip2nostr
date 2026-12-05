@@ -5,7 +5,7 @@ with it": `SipCallSource` produces calls, and a `CallPipeline` built once
 from config runs each incoming call through its stages in order.
 
 ```
- SipCallSource          produces ringing Calls, one at a time
+ SipCallSource          produces ringing Calls, up to max_concurrent_calls
       │
       ▼
  CallPipeline           runs the stages in order until one is Done,
@@ -16,10 +16,10 @@ from config runs each incoming call through its stages in order.
 ```
 
 - **`SipCallSource`** (`Sip/SipCallSource.cs`) owns SIP registration,
-  transport, and answering the INVITE once a stage asks it to. It carries
-  one call at a time: it hands a call to the handler given to
-  `StartAsync` and treats the line as busy until the returned task
-  completes.
+  transport, and answering the INVITE once a stage asks it to. It hands
+  each call to the handler given to `StartAsync` and counts it against
+  `[sip].max_concurrent_calls` (default 1) until the returned task
+  completes; see `docs/receiving-calls.md`.
 - **`Call`** (`Pipeline/Call.cs`) is the SIP-agnostic handle a stage
   works with: a call-id, the caller's number, an `ICallAudio`, a way to
   answer, a way to hang up, and a task that completes when the call ends. A
@@ -114,6 +114,29 @@ Nostr answer stops on its own instead of ringing into a dead
 transaction. For the same reason `Call.HangupAsync` turns an unanswered
 call down on its `INVITE` transaction instead of sending `BYE`, which
 only applies to an established dialogue.
+
+## Several callers, one callee
+
+Each call runs through the pipeline on its own, so with
+`[sip].max_concurrent_calls` above 1 several calls can be in the stages at
+once. The callee, though, is one person on one NosCall device, so only
+one call at a time rings or talks to them. `Pipeline/CalleeLine.cs` is that
+one line, shared by every call's stages (`CallPipeline.Build` creates it):
+
+- `NosCallStage` takes the line before it rings and releases it when it
+  returns, whether the call was bridged, declined or timed out. A call that
+  arrives while the line is taken keeps ringing until it's free. That wait
+  counts toward `ring_timeout_seconds`, so with `[voicemail]` enabled a
+  caller still reaches voicemail on time while you're on another call.
+- `HoldStage` takes the line once the hold delay is over. While the line is
+  taken the caller stays on hold, still hearing the hold sound, and is rung
+  as a new Nostr call as soon as the other call ends. Because the held call
+  owns the line from then on, a caller who rings in between can't overtake
+  it.
+
+A call that ends while it holds the line releases it, so the next waiting
+call gets it. Which waiting call goes first, when more than one is waiting,
+isn't guaranteed.
 
 ## Why RTP, not PCM, is the pipeline's exchange format
 

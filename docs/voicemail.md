@@ -42,6 +42,8 @@ ringback right up to the moment the greeting starts.
       │
       ▼
  NosCallStage.RunAsync
+      ├─ wait for the callee line if another call holds it
+      │  (counts toward ring_timeout_seconds - see docs/pipeline.md)
       ├─ WebRTC offer sent over Nostr
       │
       ▼

@@ -12,6 +12,7 @@ namespace Sip2Nostr.Stages;
 public sealed class HoldStage(
     HoldConfig holdConfig,
     CallerListGate callerListGate,
+    CalleeLine calleeLine,
     Action<SendJob> enqueueNotice,
     string configDirectory,
     ILogger logger) : ICallStage
@@ -60,6 +61,7 @@ public sealed class HoldStage(
         // Before WhenRemoteHungUp, which shutdown completes too.
         if (ct.IsCancellationRequested)
         {
+            calleeLine.Release(call.CallId);
             return StageResult.Done;
         }
 
@@ -68,6 +70,7 @@ public sealed class HoldStage(
             return StageResult.Continue;
         }
 
+        calleeLine.Release(call.CallId);
         logger.Information("Caller {CallerNumber} hung up while call {CallId} was on hold.", call.CallerNumber, call.CallId);
         enqueueNotice(new MissedCallNoticeJob(call.CallerNumber, call.CallId));
         return StageResult.Done;
@@ -78,6 +81,7 @@ public sealed class HoldStage(
         // Linked so ending the hold releases its registration on ct.
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Stream? stream = null;
+        Task? line = null;
         var source = new AudioExtrasSource(new AudioEncoder(), new AudioSourceOptions { AudioSource = AudioSourcesEnum.Silence });
         source.SetAudioSourceFormat(call.AudioFormat);
         source.OnAudioSourceEncodedSample += call.Audio.SendEncodedSample;
@@ -98,18 +102,29 @@ public sealed class HoldStage(
             {
                 if (soundPath is not null)
                 {
-                    source.SetSource(new AudioSourceOptions
-                    {
-                        AudioSource = AudioSourcesEnum.Music,
-                        MusicFile = soundPath,
-                        MusicInputSamplingRate = AudioSamplingRatesEnum.Rate8KHz,
-                    });
+                    LoopSound(source, soundPath);
                 }
 
                 finished = Task.Delay(delay, stop.Token);
             }
 
             await Task.WhenAny(finished, call.WhenRemoteHungUp, Task.Delay(Timeout.Infinite, stop.Token));
+            if (call.WhenRemoteHungUp.IsCompleted || stop.IsCancellationRequested)
+            {
+                return;
+            }
+
+            line = calleeLine.AcquireAsync(call.CallId, stop.Token);
+            if (!line.IsCompleted)
+            {
+                logger.Information("Callee is on another call; keeping call {CallId} on hold until they're free.", call.CallId);
+                if (holdConfig.DelaySeconds is null)
+                {
+                    LoopSound(source, soundPath!);
+                }
+
+                await Task.WhenAny(line, call.WhenRemoteHungUp, Task.Delay(Timeout.Infinite, stop.Token));
+            }
         }
         finally
         {
@@ -117,6 +132,28 @@ public sealed class HoldStage(
             source.CancelSendAudioFromStream();
             await source.CloseAudio();
             stream?.Dispose();
+
+            // Settled before returning, so a wait that won the race against
+            // the cancel has recorded its ownership before the caller
+            // decides whether to release it.
+            if (line is not null)
+            {
+                try
+                {
+                    await line;
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
         }
     }
+
+    private static void LoopSound(AudioExtrasSource source, string soundPath) =>
+        source.SetSource(new AudioSourceOptions
+        {
+            AudioSource = AudioSourcesEnum.Music,
+            MusicFile = soundPath,
+            MusicInputSamplingRate = AudioSamplingRatesEnum.Rate8KHz,
+        });
 }

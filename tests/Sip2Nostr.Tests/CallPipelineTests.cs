@@ -100,6 +100,28 @@ public class CallPipelineTests
         await running;
     }
 
+    [Fact]
+    public async Task DrainAsyncWaitsForEveryInFlightCall()
+    {
+        var gates = new Dictionary<string, TaskCompletionSource>
+        {
+            ["a"] = new(),
+            ["b"] = new(),
+        };
+        var pipeline = new CallPipeline([new PerCallGatedStage(gates)], new LoggerConfiguration().CreateLogger());
+        var a = pipeline.HandleAsync(new FakeCall(callId: "a").Call, CancellationToken.None);
+        var b = pipeline.HandleAsync(new FakeCall(callId: "b").Call, CancellationToken.None);
+
+        var drain = pipeline.DrainAsync(TimeSpan.FromSeconds(5));
+        gates["a"].SetResult();
+        await a;
+        Assert.False(drain.IsCompleted);
+
+        gates["b"].SetResult();
+        await drain.WaitAsync(TimeSpan.FromSeconds(5));
+        await b;
+    }
+
     [Theory]
     [InlineData(false, true, true, new[] { typeof(LocalTestAudioStage) })]
     [InlineData(true, false, false, new[] { typeof(NosCallStage) })]
@@ -152,6 +174,15 @@ public class CallPipelineTests
         }
     }
 
+    private sealed class PerCallGatedStage(Dictionary<string, TaskCompletionSource> gates) : ICallStage
+    {
+        public async Task<StageResult> RunAsync(Call call, CancellationToken ct)
+        {
+            await gates[call.CallId].Task;
+            return StageResult.Done;
+        }
+    }
+
     internal sealed class FakeCall
     {
         private readonly TaskCompletionSource _hangupTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -162,10 +193,10 @@ public class CallPipelineTests
 
         public Call Call { get; }
 
-        public FakeCall(string number = "+4900000000", bool answers = true)
+        public FakeCall(string number = "+4900000000", bool answers = true, string callId = "call-id")
         {
             Call = new Call(
-                "call-id",
+                callId,
                 number,
                 new AudioFormat(SDPWellKnownMediaFormatsEnum.PCMA),
                 new FakeAudio(),
