@@ -204,7 +204,7 @@ public sealed class AudioDeliveryBackend(
             Tag.Parse(["x", blobHashHex]),
             Tag.Parse(["expiration", expiration.AsSecs().ToString()]),
         };
-        return new EventBuilder(new Kind(24242), "sip2nostr voicemail upload").Tags(tags).SignWithKeys(bridgeKeys);
+        return new EventBuilder(new Kind(24242), "sip2nostr voicemail upload").Tags(tags.ToArray()).Finalize(bridgeKeys);
     }
 
     public async ValueTask DisposeAsync()

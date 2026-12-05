@@ -21,11 +21,11 @@ internal static class RelayConnector
         }
 
         var output = await client.TryConnect(timeout);
-        foreach (var failure in output.failed)
+        foreach (var failure in output.Failed)
         {
             logger.Warning("Nostr relay {RelayUrl} failed to connect: {Reason}.", failure.Key, failure.Value);
         }
 
-        return output.success;
+        return output.Success.ToList();
     }
 }

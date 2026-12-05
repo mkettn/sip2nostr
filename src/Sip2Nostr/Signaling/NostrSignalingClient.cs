@@ -53,7 +53,7 @@ public sealed class NostrSignalingClient : IAsyncDisposable
 
     public async Task ConnectAsync()
     {
-        _client = new ClientBuilder().Signer(NostrSigner.Keys(_bridgeKeys)).Build();
+        _client = new ClientBuilder().Build();
         var connectedRelays = await RelayConnector.ConnectAsync(_client, _relays, ConnectTimeout, _logger);
         if (connectedRelays.Count > 0)
         {
@@ -70,13 +70,13 @@ public sealed class NostrSignalingClient : IAsyncDisposable
                 _relays.Count);
         }
 
-        _ = Task.Run(() => _client.HandleNotifications(new WrapDispatcher(this)));
+        _ = Task.Run(() => DispatchNotificationsAsync(_client.Notifications()));
 
         var filter = new Filter()
             .Kind(new Kind(CallSignalKinds.WrapKind))
             .Pubkey(_bridgeKeys.PublicKey())
             .Since(Timestamp.Now());
-        await _client.Subscribe(filter, null);
+        await _client.Subscribe(ReqTarget.Auto([filter]));
     }
 
     // Startup-time gate, not just a diagnostic: without at least one
@@ -90,11 +90,8 @@ public sealed class NostrSignalingClient : IAsyncDisposable
     // other is reachable) stays a per-call Warning there, not fatal here.
     public static async Task CheckConnectivityAsync(NostrConfig config, ILogger logger)
     {
-        // See the constructor above - only ever called from Program.cs
-        // inside its own [nostr].enabled check.
-        var bridgeKeys = Keys.Parse(config.BridgeNsec!);
         var relays = config.Relays.Select(RelayUrl.Parse).ToList();
-        var client = new ClientBuilder().Signer(NostrSigner.Keys(bridgeKeys)).Build();
+        var client = new ClientBuilder().Build();
 
         try
         {
@@ -152,19 +149,19 @@ public sealed class NostrSignalingClient : IAsyncDisposable
             tags.AddRange(extraTags);
         }
 
-        var innerEvent = new EventBuilder(new Kind(kind), content).Tags(tags).SignWithKeys(_bridgeKeys);
+        var innerEvent = new EventBuilder(new Kind(kind), content).Tags(tags.ToArray()).Finalize(_bridgeKeys);
 
         var ephemeralKeys = Keys.Generate();
-        var ciphertext = await NostrSigner.Keys(ephemeralKeys).Nip44Encrypt(_targetPubkey, innerEvent.AsJson());
+        var ciphertext = await ephemeralKeys.Nip44EncryptAsync(_targetPubkey, innerEvent.AsJson());
 
         var outerEvent = new EventBuilder(new Kind(CallSignalKinds.WrapKind), ciphertext)
             .Tags([Tag.PublicKey(_targetPubkey)])
-            .SignWithKeys(ephemeralKeys);
+            .Finalize(ephemeralKeys);
 
         var output = await _client!.SendEvent(outerEvent);
         PublishOutcome.ThrowIfFailed(_logger, $"NIP-AC event (inner kind {kind}, call-id {_callId})", output);
 
-        return output.id;
+        return output.Id;
     }
 
     internal async Task HandleWrappedEventAsync(Event wrapped)
@@ -177,7 +174,7 @@ public sealed class NostrSignalingClient : IAsyncDisposable
         Event innerEvent;
         try
         {
-            var plaintext = await NostrSigner.Keys(_bridgeKeys).Nip44Decrypt(wrapped.Author(), wrapped.Content());
+            var plaintext = await _bridgeKeys.Nip44DecryptAsync(wrapped.Author(), wrapped.Content());
             innerEvent = Event.FromJson(plaintext);
         }
         catch
@@ -226,7 +223,7 @@ public sealed class NostrSignalingClient : IAsyncDisposable
     // mismatch is evidence the event belongs to another call.
     private bool IsForThisCall(Event innerEvent)
     {
-        var callIdTag = innerEvent.Tags().ToVec().FirstOrDefault(tag => tag.KindStr() == CallIdTagName);
+        var callIdTag = innerEvent.Tags().FirstOrDefault(tag => tag.Kind() == CallIdTagName);
         return callIdTag is null || string.Equals(callIdTag.Content(), _callId, StringComparison.Ordinal);
     }
 
@@ -239,10 +236,25 @@ public sealed class NostrSignalingClient : IAsyncDisposable
         }
     }
 
-    private sealed class WrapDispatcher(NostrSignalingClient owner) : HandleNotification
+    // Nostr.Sdk 0.45 replaced the push-based HandleNotification callback
+    // with a pull stream: each iteration awaits the next notification
+    // instead of being invoked by the SDK. Relay-message notifications are
+    // still irrelevant here and fall through; only a new event is relevant,
+    // and null/Shutdown (the stream ending, e.g. via Shutdown() in
+    // DisposeAsync) stops the loop instead of spinning on nulls.
+    private async Task DispatchNotificationsAsync(ClientNotificationStream notifications)
     {
-        public Task HandleMsg(RelayUrl relayUrl, RelayMessage msg) => Task.CompletedTask;
-
-        public Task Handle(RelayUrl relayUrl, string subscriptionId, Event evt) => owner.HandleWrappedEventAsync(evt);
+        while (true)
+        {
+            switch (await notifications.Next())
+            {
+                case null:
+                case ClientNotification.Shutdown:
+                    return;
+                case ClientNotification.NewEvent newEvent:
+                    await HandleWrappedEventAsync(newEvent.Event);
+                    break;
+            }
+        }
     }
 }
