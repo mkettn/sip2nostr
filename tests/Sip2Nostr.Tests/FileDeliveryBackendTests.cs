@@ -24,7 +24,7 @@ public class FileDeliveryBackendTests
     public void RequiresPcm_IsFalse()
     {
         // Never reads job.Samples - the notice doesn't depend on the
-        // recording, so VoicemailSink shouldn't bother populating it.
+        // recording, so VoicemailStage shouldn't bother populating it.
         Assert.False(new FileDeliveryBackend().RequiresPcm);
     }
 }

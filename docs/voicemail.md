@@ -28,32 +28,31 @@ send path.
 
 ## Flow
 
-The ring-timeout race lives in `NosCallSink` and the recording flow lives
-in `VoicemailSink` - two sinks tried in order on the same `Call` (see
-`docs/hub-architecture.md`), rather than one function doing both. The call is still ringing
-when `VoicemailSink` gets it: `NosCallSink` only answers on a real Nostr
+The ring-timeout race lives in `NosCallStage` and the recording flow lives
+in `VoicemailStage` - two stages run in order on the same `Call` (see
+`docs/pipeline.md`), rather than one function doing both. The call is
+still ringing when `VoicemailStage` gets it: `NosCallStage` only answers on a real Nostr
 answer, so a caller who ends up at voicemail hears ringback right up to
 the moment the greeting starts.
 
 ```
- CallHub, routing a Call from SipCallSource (Nostr enabled)
+ CallPipeline, running a Call from SipCallSource (Nostr enabled)
       │
       ├─ SIP call ringing; nothing has answered it yet
       │
       ▼
- NosCallSink.TryHandleAsync
+ NosCallStage.RunAsync
       ├─ WebRTC offer sent over Nostr, same as today
       │
       ▼
  Wait for: Nostr answer | callee declines/hangs up | ring_timeout_seconds
            elapses | caller hangs up | signaling fails
       │
-      ├─ Nostr answers in time  → bridge audio, returns true (handled)
-      ├─ Caller hangs up first  → tear down, returns true (handled)
+      ├─ Nostr answers in time  → bridge audio, returns Done
+      ├─ Caller hangs up first  → tear down, returns Done
       │
-      └─ Callee declined, timeout, or signaling failure → decline (return
-         false); CallHub
-         offers the Call to the next configured sink, VoicemailSink:
+      └─ Callee declined, timeout, or signaling failure → returns
+         Continue; CallPipeline runs the next stage, VoicemailStage:
            1. Close the WebRTC peer connection; the SIP leg's Call.Audio
               is reused directly - no new media session is created.
            2. Send a NIP-AC `hangup` over Nostr so a ringing device (e.g.
@@ -77,9 +76,9 @@ the moment the greeting starts.
               named per `recording_filename` (always - this is the
               durability point, independent of whatever happens to the
               send afterward).
-           7. Return true (handled) - CallHub's own `finally` calls
-              `Call.HangupAsync` unconditionally once a sink is done, so
-              VoicemailSink doesn't need to hang up the SIP call itself.
+           7. Return true (handled) - CallPipeline's own `finally` calls
+              `Call.HangupAsync` unconditionally once a stage is done, so
+              VoicemailStage doesn't need to hang up the SIP call itself.
               This always runs even if step 6 threw (e.g. a bad
               `greeting_sound` path, a disk error), so a failure there
               can't leave the caller on a silent, still-connected call or
@@ -92,7 +91,7 @@ the moment the greeting starts.
               the same "exactly one job" rule as step 4.
            9. If RunVoicemailAsync throws instead of reaching step 8 (a
               bad greeting_sound path, a disk error or Opus encoding
-              failure saving the recording), VoicemailSink.TryHandleAsync's
+              failure saving the recording), VoicemailStage.RunAsync's
               own catch around the call enqueues a MissedCallNoticeJob -
               so a misconfiguration still notifies target_npub instead of
               silently dropping the caller with nothing to show for it
@@ -125,7 +124,7 @@ VoicemailSender then, independently of any particular call:
       └─ for each job: MissedCallNoticeJob → plain-text content;
          VoicemailAudioJob → delivery-backend-dependent content built
          from the already-Opus-encoded recording on disk (encoded at
-         record time by VoicemailSink, not here - see Delivery backends
+         record time by VoicemailStage, not here - see Delivery backends
          below). Sent as a NIP-17 kind 14 private message for every
          backend except the "audio" backend's Blossom upload, which
          sends a kind 15 file message instead (the backend's result says
@@ -147,13 +146,13 @@ failing to start or trying to inline the recording:
 
 - `"file"` (default) - `Voicemail/FileDeliveryBackend.cs` does nothing
   with the recording beyond what already happened before any delivery
-  backend runs: `VoicemailSink` always saves it to `recordings_dir`,
+  backend runs: `VoicemailStage` always saves it to `recordings_dir`,
   regardless of `delivery`. This backend just sends a plain-text notice
   naming the caller, and points at the bridge for retrieval - the
   zero-setup option, needing neither `blossom_servers` nor the
   `transcription_*` settings.
 - `"audio"` - `Voicemail/AudioDeliveryBackend.cs` reads the recording
-  (already Opus - `VoicemailSink` encodes it when saving, not this
+  (already Opus - `VoicemailStage` encodes it when saving, not this
   backend), AES-256-GCM encrypts it with a freshly generated key and
   nonce, and uploads only the ciphertext (the server never sees the
   plaintext, or the bridge's actual Nostr key beyond a signed auth event)
@@ -219,7 +218,7 @@ private message. All three implement
 CancellationToken) -> (Content, Tags, Description, Kind)`, plus a
 `RequiresPcm` property - `false` for `FileDeliveryBackend`/
 `AudioDeliveryBackend`, `true` for `TranscribedTextDeliveryBackend` -
-that `VoicemailSink` reads to decide whether to populate
+that `VoicemailStage` reads to decide whether to populate
 `VoicemailAudioJob.Samples`, so that decision lives with the backend
 that actually knows its own needs rather than being re-derived from
 `[voicemail].delivery` at the recording site). `Kind` (`PrivateMessage`
@@ -232,8 +231,8 @@ gift-wrap a kind 15 rumor itself (`NostrSdkMethods.Nip59MakeGiftWrapAsync`)
 before sending it with `Client.SendEvent` - the only thing it depends on the
 delivery backend for; it doesn't otherwise know or care which backend
 it's holding, and owns disposing it alongside its own worker. `Program.cs`
-passes the same backend instance's `RequiresPcm` to `VoicemailSink`
-separately, since the sink itself only calls `VoicemailSender.Enqueue`
+passes the same backend instance's `RequiresPcm` to `VoicemailStage`
+separately, since the stage itself only calls `VoicemailSender.Enqueue`
 and never touches the backend directly.
 
 ### Speech-to-text engine
@@ -262,15 +261,15 @@ so there's no engine selection setting - just its own requirements:
 
 ## Implementation
 
-- `Sinks/NosCallSink.cs`:
-  - `TryHandleAsync` races the existing `WaitForAnswerAsync` Nostr call
+- `Stages/NosCallStage.cs`:
+  - `RunAsync` races the existing `WaitForAnswerAsync` Nostr call
     against `Task.Delay(ringTimeoutSeconds)`, `Call.WhenRemoteHungUp`, and
     `NostrSignalingClient.WhenCalleeHungUp` - a callee who declines or
     hangs up while their device is ringing gets to voicemail immediately
     instead of waiting out a timeout that, with `ringTimeoutSeconds`
     unset, would never come (see `docs/propagating-to-nostr.md`).
     `ringTimeoutSeconds` is `null` unless `[voicemail].enabled` (wired up
-    in `Program.cs`), so with voicemail disabled this sink rings
+    in `CallPipeline.Build`), so with voicemail disabled this stage rings
     indefinitely instead of timing out, matching pre-voicemail behavior.
     A signaling exception (e.g. no relay reachable) triggers the same
     decline as a timeout, not just an explicit timeout - the point is
@@ -288,32 +287,28 @@ so there's no engine selection setting - just its own requirements:
     lands at the same moment the ring timeout elapses.
   - Bridges `Call.Audio` and its own `RtpSessionCallAudio` (wrapping the
     `RTCPeerConnection`, restricted to the same `Call.AudioFormat` as the
-    SIP leg) by forwarding RTP frames unchanged each way - the same raw
-    relay the pre-hub implementation used, just moved out of `CallBridge`
-    (see `docs/hub-architecture.md` for why the hub itself stays
-    RTP-shaped rather than PCM). Declining (returning `false`)
+    SIP leg) by forwarding RTP frames unchanged each way - a raw relay
+    (see `docs/pipeline.md` for why the pipeline itself stays
+    RTP-shaped rather than PCM). Continuing (returning `Continue`)
     unsubscribes both forwarding handlers before returning, so a fallback
-    to `VoicemailSink` can't keep relaying audio into the (now closed)
+    to `VoicemailStage` can't keep relaying audio into the (now closed)
     `RTCPeerConnection` - no `Volatile` gate needed, since
     `ICallAudio.OnAudioReceived` is a plain event and the handlers are
     named delegates that can be removed directly.
-- `Sinks/VoicemailSink.cs`:
+- `Stages/VoicemailStage.cs`:
   - `RunVoicemailAsync`'s `recordingActive` flag is read on the thread
     delivering `Call.Audio.OnAudioReceived` callbacks and written on the
-    sink's own async flow; both sides go through the same lock, since
+    stage's own async flow; both sides go through the same lock, since
     without one there's no guarantee the receiving side ever observes the
     write.
   - Answers the call itself (`Call.AnswerAsync`, see
-    `docs/hub-architecture.md`) right before playing the greeting, so the
+    `docs/pipeline.md`) right before playing the greeting, so the
     caller rings rather than sitting on a silent connected call for
     `ring_timeout_seconds` first, then reuses that **same `Call.Audio`**
     directly instead of building a second media session: a `SIPSorcery.Media.AudioExtrasSource`
     plays the greeting/tone, wired via `OnAudioSourceEncodedSample +=
-    call.Audio.SendEncodedSample` instead of the pre-hub code's `+=
-    sipMediaSession.SendAudio` - same off-the-shelf player, same signature
-    (`ICallAudio.SendEncodedSample` exists specifically to match it), just
-    retargeted at the hub's `ICallAudio` instead of a concrete
-    `RTPSession`. `AudioExtrasSource` needs a real file to stream from,
+    call.Audio.SendEncodedSample` (`ICallAudio.SendEncodedSample` exists
+    specifically to match that signature). `AudioExtrasSource` needs a real file to stream from,
     so the sound-file path from
     `SoundFileResolver.Resolve` is opened directly (`File.OpenRead` +
     `SendAudioFromStream`) rather than loaded into a `short[]` first, and
@@ -321,7 +316,7 @@ so there's no engine selection setting - just its own requirements:
     of a hand-generated tone. Meanwhile an `OnAudioReceived` subscriber
     decodes each inbound frame via
     `SIPSorcery.Media.AudioEncoder.DecodeAudio` and buffers the PCM - the
-    hub itself only ever hands over RTP frames, so this sink is the one
+    pipeline itself only ever hands over RTP frames, so this stage is the one
     that knows how to turn them into samples.
   - `SaveRecordingAsync` encodes the buffered PCM samples to Opus via
     `Sip/OpusCodec.Encode` (pure logic, unit tested; also used to
@@ -367,9 +362,9 @@ so there's no engine selection setting - just its own requirements:
     with a path separator in it (e.g. `{caller}/{timestamp}.opus`, to
     group recordings per caller) still works - it's only a rooted path
     or a `..` segment that's rejected, not subdirectories in general.
-  - `TryHandleAsync` always returns `true`: `CallHub`'s own `finally`
-    calls `Call.HangupAsync` unconditionally once a sink is done, so this
-    sink doesn't hang up the SIP call itself and doesn't need a `finally`
+  - `RunAsync` always returns `Done`: `CallPipeline`'s own `finally`
+    calls `Call.HangupAsync` unconditionally once a stage is done, so this
+    stage doesn't hang up the SIP call itself and doesn't need a `finally`
     of its own to guarantee that happens even if `RunVoicemailAsync`
     throws. `RunVoicemailAsync` only ever writes the Opus recording
     and calls `VoicemailSender.Enqueue` - it has no Nostr.Sdk dependency
@@ -381,7 +376,7 @@ so there's no engine selection setting - just its own requirements:
     `ValidateTargetAndRelays` further down the same file are gated on
     `[nostr].enabled`: every setting these checks cover is only ever read
     by something `Program.cs` constructs when voicemail is on
-    (`NosCallSink`/`VoicemailSink` for the timing/filename settings,
+    (`NosCallStage`/`VoicemailStage` for the timing/filename settings,
     `CreateVoicemailDeliveryBackend` for `delivery` and the
     transcription/Blossom settings it dispatches to), so a stale or
     half-filled-in value in a disabled feature's section can't block
@@ -393,7 +388,7 @@ so there's no engine selection setting - just its own requirements:
     is also rejected there if it exceeds `Shared/VoicemailBudget.cs`'s
     `MaxRecordingSecondsCeiling` (3600s) - a single ceiling regardless of
     `delivery`, since neither mode inlines the recording in the DM: it's
-    purely a sanity limit on how much PCM `VoicemailSink` buffers in memory
+    purely a sanity limit on how much PCM `VoicemailStage` buffers in memory
     while recording, not a size budget, so a value that would buffer more
     than intended fails at startup rather than only after a caller has
     already left a message. Whether the configured `delivery` mode's own
@@ -407,7 +402,7 @@ so there's no engine selection setting - just its own requirements:
     entry is itself well-formed. `[voicemail].opus_resampler_quality`
     (default `VoicemailBudget.OpusResamplerQuality`, 5) is validated
     against the `0`-`10` range Concentus itself enforces (see the
-    `VoicemailSink.cs` bullet above) - checking it here means a bad value
+    `VoicemailStage.cs` bullet above) - checking it here means a bad value
     fails at startup, not on the first voicemail encoded.
     `[voicemail].recording_filename` is validated as: non-empty; containing
     `{timestamp}` or `{call_id}` (case-insensitively); not rooted; and
@@ -424,7 +419,7 @@ so there's no engine selection setting - just its own requirements:
     (`CallerNumber`, `CallId`, no audio) or a `VoicemailAudioJob` (adds
     `OpusPath`, `Samples`, `SampleRate`, `DurationSeconds` - both the saved
     Opus file and the original recorded PCM, so each delivery backend
-    reads whichever it actually needs; `VoicemailSink` only populates
+    reads whichever it actually needs; `VoicemailStage` only populates
     `Samples` when the configured backend's `IVoicemailDeliveryBackend.RequiresPcm`
     says so (`true` for `TranscribedTextDeliveryBackend`, `false` for
     `AudioDeliveryBackend`/`FileDeliveryBackend`, neither of which
@@ -461,7 +456,7 @@ so there's no engine selection setting - just its own requirements:
   - Per `VoicemailAudioJob`: delegates to the configured
     `IVoicemailDeliveryBackend` (see Delivery backends above) rather than
     encoding anything itself - the recording is already Opus on disk
-    by the time `VoicemailSender` ever sees the job (`Sinks/VoicemailSink.cs`
+    by the time `VoicemailSender` ever sees the job (`Stages/VoicemailStage.cs`
     encodes it at record time; deliberately not `ffmpeg`/any external
     process, so encoding needs nothing installed on the host beyond
     what `install.sh` already puts there). The
@@ -507,10 +502,10 @@ so there's no engine selection setting - just its own requirements:
   actually hold for this specific failure path.
 - **No fallback if Opus encoding fails when a recording is saved.**
   The recording is encoded to Opus at record time
-  (`VoicemailSink.SaveRecordingAsync`, via `Sip/OpusCodec.Encode`), so
+  (`VoicemailStage.SaveRecordingAsync`, via `Sip/OpusCodec.Encode`), so
   an encoding failure there means nothing is saved to disk at all, not
   just undelivered - `RunVoicemailAsync` throws, and
-  `VoicemailSink.TryHandleAsync`'s own catch sends a `MissedCallNoticeJob`
+  `VoicemailStage.RunAsync`'s own catch sends a `MissedCallNoticeJob`
   instead (see Flow step 8). A genuine encoding failure is not expected
   in normal operation (no I/O, no external process - see DTX below for
   the one known throw path, which is deliberately never triggered), but

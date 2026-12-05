@@ -1,12 +1,12 @@
 using SIPSorceryMedia.Abstractions;
 
-namespace Sip2Nostr.Hub;
+namespace Sip2Nostr.Pipeline;
 
-// A ringing call handed from a source to CallHub - see
-// docs/hub-architecture.md for why answering is a sink's decision. Until
-// a sink calls AnswerAsync the caller hears ringback and no audio flows,
-// so a sink has to answer before using Audio. AnswerAsync answers at most
-// once per call - every sink offered the call sees the same outcome - and
+// A ringing call handed from a source to CallPipeline - see
+// docs/pipeline.md for why answering is a stage's decision. Until
+// a stage calls AnswerAsync the caller hears ringback and no audio flows,
+// so a stage has to answer before using Audio. AnswerAsync answers at most
+// once per call - every stage offered the call sees the same outcome - and
 // returns false if the call can no longer be answered (the caller gave
 // up, or the source couldn't answer it). AudioFormat is the codec Audio's
 // RTP frames are encoded with.

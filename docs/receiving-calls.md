@@ -9,16 +9,16 @@ blind spots and loose ends in the current implementation.
 ## Overview
 
 Owning the SIP leg and deciding what to do with a call are two separate
-concerns (see `docs/hub-architecture.md`). `SipCallSource` registers once
+concerns (see `docs/pipeline.md`). `SipCallSource` registers once
 for the whole SIP trunk (`[sip]` in `config.toml`), keeps a single
 `SIPUserAgent` listening for inbound `INVITE` requests on UDP port 5060,
 and treats every `INVITE` it receives as a call on its one line, one call
-at a time. It hands `CallHub` a transport-agnostic `Call` while the caller
-is still ringing, and `CallHub` runs it through the route of sinks built from
-config (`HoldSink`, `NosCallSink`, `VoicemailSink`, or
-`LocalTestAudioSink`). The `200 OK` goes out only when a sink calls
+at a time. It hands `CallPipeline` a transport-agnostic `Call` while the caller
+is still ringing, and `CallPipeline` runs it through the stages built from
+config (`HoldStage`, `NosCallStage`, `VoicemailStage`, or
+`LocalTestAudioStage`). The `200 OK` goes out only when a stage calls
 `Call.AnswerAsync` — see "Who answers, and when" in
-`docs/hub-architecture.md` — so the caller hears normal ringback until
+`docs/pipeline.md` — so the caller hears normal ringback until
 something is actually ready to take the call.
 
 ```
@@ -30,12 +30,12 @@ something is actually ready to take the call.
       │                         accepting the SIP leg, answering it on request
       │  Call                  — ringing, not yet answered
       ▼
- CallHub                     — runs the Call through the route of sinks
+ CallPipeline                — runs the Call through its stages
       │
-      ├─ [nostr].enabled = true  → NosCallSink, then VoicemailSink if
+      ├─ [nostr].enabled = true  → NosCallStage, then VoicemailStage if
       │    configured and the ring times out
       │
-      └─ [nostr].enabled = false → LocalTestAudioSink
+      └─ [nostr].enabled = false → LocalTestAudioStage
            (verified: this doc)
 ```
 
@@ -56,7 +56,7 @@ something is actually ready to take the call.
    `OnIncomingCall` only while it holds no dialogue, and silently drops
    a new `INVITE` otherwise). Otherwise the call is handled by
    `SipCallSource.AcceptAndRouteCallAsync`, and the line is free again once
-   that returns - after every sink is done with the call and it's hung up.
+   that returns - after every stage is done with the call and it's hung up.
 
 3. **Codec selection.** `SelectOfferedG711Format` scans the offered SDP's
    `m=audio` payload list for RTP payload type `8` (PCMA) or `0` (PCMU) and
@@ -73,19 +73,19 @@ something is actually ready to take the call.
    left open: a plain `RTPSession` carrying just the selected G.711 format
    is built up front, wrapped in `RtpSessionCallAudio` (an `ICallAudio`
    adapter that relays inbound/outbound RTP audio payloads unchanged — no
-   decode/encode) and handed to `CallHub` as part of a `Call`, which also
-   carries the negotiated `AudioFormat` so a sink can decode/negotiate
+   decode/encode) and handed to `CallPipeline` as part of a `Call`, which also
+   carries the negotiated `AudioFormat` so a stage can decode/negotiate
    against it if it needs to. Every call is then answered the same way
-   regardless of what happens next, but only when a sink calls
+   regardless of what happens next, but only when a stage calls
    `Call.AnswerAsync`: via `SIPUserAgent.Answer(uas, mediaSession,
    customHeaders: null, publicIpAddress: localMediaAddress)` —
    sipsorcery's own supported answer path, not a hand-built response.
    Answering happens at most once per call, and a call nothing ever
    answered has its media session closed and its `INVITE` transaction
-   turned down rather than being left pending. When and why each sink
-   answers is a sink's job, not the source's:
+   turned down rather than being left pending. When and why each stage
+   answers is a stage's job, not the source's:
 
-   - **Local test audio (`LocalTestAudioSink`, verified):** answers
+   - **Local test audio (`LocalTestAudioStage`, verified):** answers
      immediately, then plays either a
      configured sound file (`[sip].test_sound`, decoded to raw 8 kHz PCM
      in-process via `Sip/OpusCodec.cs` if it isn't already
@@ -94,15 +94,14 @@ something is actually ready to take the call.
      `Call.Audio` until the caller hangs up, via SIPSorcery's own
      `AudioExtrasSource` wired into `Call.Audio.SendEncodedSample`. Only
      wired in when `[nostr].enabled = false`.
-   - **Nostr/WebRTC bridging (`NosCallSink`, implemented and verified end-
+   - **Nostr/WebRTC bridging (`NosCallStage`, implemented and verified end-
      to-end):** rings for as long as the Nostr side does — it answers the
      SIP leg only once a real SDP answer comes back. It creates an
      `RTCPeerConnection` for the WebRTC leg,
      restricted to the same negotiated `Call.AudioFormat` as the SIP leg,
      wrapped in its own `RtpSessionCallAudio`, and bridges the two
      `ICallAudio` legs by forwarding RTP frames unchanged each way — a raw
-     relay, same as the pre-hub implementation, since both legs are forced
-     onto the same codec. A `NostrSignalingClient` connects, an SDP offer
+     relay, since both legs are forced onto the same codec. A `NostrSignalingClient` connects, an SDP offer
      is generated from the `RTCPeerConnection` and gift-wrapped to
      `target_npub`, and the call waits for a gift-wrapped SDP answer and
      ICE candidates back before completing the WebRTC side. See
@@ -117,17 +116,17 @@ something is actually ready to take the call.
    unset), and for the final `200 OK` also set `Allow`, `Supported`, and
    `Content-Length` explicitly rather than trusting sipsorcery's defaults.
 
-6. **Call teardown.** Every sink races its own work against
-   `Call.WhenRemoteHungUp`, and `CallHub` calls `Call.HangupAsync`
-   unconditionally once a sink is done. `WhenRemoteHungUp` completes on
+6. **Call teardown.** Every stage races its own work against
+   `Call.WhenRemoteHungUp`, and `CallPipeline` calls `Call.HangupAsync`
+   unconditionally once a stage is done. `WhenRemoteHungUp` completes on
    any of the four ways a call can end from the source's side: a `BYE`
    from the provider on an answered call (`ua.OnCallHungup`), a `CANCEL`
    while it's still ringing (`SIPServerUserAgent.CallCancelled` — the
    dialogue-level hangup event never fires for a call that was never
    answered), sipsorcery expiring an `INVITE` left ringing for
    `SIPTimings.MAX_RING_TIME`/3 minutes (`NoRingTimeout`), or the
-   passed-in shutdown `CancellationToken`. A sink can also end a call
-   itself by returning — `NosCallSink` does exactly that when the Nostr
+   passed-in shutdown `CancellationToken`. A stage can also end a call
+   itself by returning — `NosCallStage` does exactly that when the Nostr
    side hangs up (see `docs/propagating-to-nostr.md`). `Call.HangupAsync`
    sends `BYE` for an answered call, and turns down one that was never
    answered on its pending `INVITE` with `480 Temporarily Unavailable` —
@@ -183,7 +182,7 @@ registrar.
   its own blind spots (notably: no file-hosting upload path, so large
   recordings can exceed a relay's max event size).
 - **Ringback until answer is implemented but not verified against a real
-  trunk.** The caller now hears ringing until a sink answers, but what a
+  trunk.** The caller now hears ringing until a stage answers, but what a
   provider does with an `INVITE` left ringing for a long time hasn't been
   observed: whether it applies its own ring timeout and `CANCEL`s first,
   and whether that lands before sipsorcery's `MAX_RING_TIME` (3 minutes)

@@ -2,11 +2,9 @@ using System.Reflection;
 using Nostr.Sdk;
 using Serilog;
 using Serilog.Events;
-using Sip2Nostr.CallerList;
 using Sip2Nostr.Config;
-using Sip2Nostr.Hub;
+using Sip2Nostr.Pipeline;
 using Sip2Nostr.Signaling;
-using Sip2Nostr.Sinks;
 using Sip2Nostr.Sip;
 using Sip2Nostr.Voicemail;
 
@@ -220,42 +218,10 @@ try
     var voicemailDeliveryBackend = CreateVoicemailDeliveryBackend(config, Log.Logger);
     await using var voicemailSender = new VoicemailSender(config.Nostr, config.Voicemail, voicemailDeliveryBackend, Log.Logger.ForContext<VoicemailSender>());
 
-    // true when a sink handled the call; see docs/hub-architecture.md for
-    // what each sink does with it and when it declines.
-    Func<Call, CancellationToken, Task<bool>> route;
+    var pipeline = CallPipeline.Build(config, voicemailSender, voicemailDeliveryBackend.RequiresPcm, Log.Logger);
+
     if (config.Nostr.Enabled)
     {
-        HoldSink? hold = null;
-        if (config.HoldActive)
-        {
-            // Only classifies (denyUnlisted: false) and stays quiet:
-            // SipCallSource's gate already logged this call's verdict.
-            var holdGate = new CallerListGate(
-                [new ConfigCallerListProvider(config.CallerList, denyUnlisted: false, Serilog.Core.Logger.None)],
-                Serilog.Core.Logger.None);
-            hold = new HoldSink(config.Hold, holdGate, voicemailSender.Enqueue, config.ConfigDirectory, Log.Logger.ForContext<HoldSink>());
-        }
-
-        var nosCall = new NosCallSink(
-            config.Nostr,
-            config.WebRtc,
-            config.Voicemail.Enabled ? config.Voicemail.RingTimeoutSeconds : null,
-            Log.Logger.ForContext<NosCallSink>());
-
-        var voicemail = config.Voicemail.Enabled
-            ? new VoicemailSink(
-                config.Voicemail,
-                voicemailSender,
-                voicemailDeliveryBackend.RequiresPcm,
-                config.ConfigDirectory,
-                Log.Logger.ForContext<VoicemailSink>())
-            : null;
-
-        route = async (call, ct) =>
-            (hold is not null && await hold.TryHandleAsync(call, ct)) ||
-            await nosCall.TryHandleAsync(call, ct) ||
-            (voicemail is not null && await voicemail.TryHandleAsync(call, ct));
-
         // Fatal, not fire-and-forget: without at least one reachable
         // relay, sip2nostr can't bridge a call at all, so this is awaited
         // before SIP registration starts rather than left to surface a
@@ -263,15 +229,9 @@ try
         // NostrSignalingClient.CheckConnectivityAsync.
         await NostrSignalingClient.CheckConnectivityAsync(config.Nostr, Log.Logger.ForContext<NostrSignalingClient>());
     }
-    else
-    {
-        route = new LocalTestAudioSink(config.Sip.TestSound, config.ConfigDirectory, Log.Logger.ForContext<LocalTestAudioSink>()).TryHandleAsync;
-    }
-
-    var hub = new CallHub(route, Log.Logger.ForContext<CallHub>());
 
     await using var source = new SipCallSource(config, Log.Logger.ForContext<SipCallSource>());
-    await source.StartAsync(call => hub.HandleAsync(call, cts.Token), cts.Token);
+    await source.StartAsync(call => pipeline.HandleAsync(call, cts.Token), cts.Token);
 
     // Plain stdout, not a log event: this is a one-time confirmation for
     // whoever's watching a foreground terminal, not something
@@ -297,8 +257,8 @@ try
     // the log flush in the outer finally, so a call that's mid-hangup or
     // mid-recording when shutdown starts gets a real chance to finish
     // rather than being cut off the instant cts.Cancel() fires - see
-    // CallHub.DrainAsync and docs/propagating-to-nostr.md.
-    await hub.DrainAsync(TimeSpan.FromSeconds(5));
+    // CallPipeline.DrainAsync and docs/propagating-to-nostr.md.
+    await pipeline.DrainAsync(TimeSpan.FromSeconds(5));
 }
 catch (ConfigurationException exception)
 {

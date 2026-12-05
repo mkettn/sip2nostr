@@ -30,18 +30,18 @@ already says. `src/Sip2Nostr/Shared/VoicemailBudget.cs` is a deliberate
 exception: its constants encode a NIP-44 size derivation that has to be
 written down somewhere.
 
-### Respect the hub/source/sink architecture's invariants
+### Respect the call pipeline's invariants
 
-See `docs/hub-architecture.md` for the full design.
+See `docs/pipeline.md` for the full design.
 
-- `ICallAudio`'s exchange format is RTP, not PCM. The hub relays raw RTP
-  frames between sources and sinks; decoding/re-encoding is a
-  sink/source-boundary concern, never the hub's.
-- A `Call` handed to a sink is still ringing, not yet answered
-  (`src/Sip2Nostr/Hub/Call.cs`). A sink decides whether and when to call
-  `AnswerAsync` - that decision belongs to the sink, not the hub or
-  source - and no audio flows until it does. See `docs/hub-architecture.md`'s
-  "Who answers, and when" for what each existing sink does with that.
+- `ICallAudio`'s exchange format is RTP, not PCM. Raw RTP frames are
+  relayed between the SIP leg and the stages; decoding/re-encoding is a
+  stage's own concern, never the pipeline's.
+- A `Call` handed to a stage is still ringing, not yet answered
+  (`src/Sip2Nostr/Pipeline/Call.cs`). A stage decides whether and when to call
+  `AnswerAsync` - that decision belongs to the stage, not the pipeline or
+  source - and no audio flows until it does. See `docs/pipeline.md`'s
+  "Who answers, and when" for what each existing stage does with that.
 
 ### Config validates fail-fast at load, not at first use
 

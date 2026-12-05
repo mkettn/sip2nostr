@@ -10,11 +10,11 @@ using SIPSorceryMedia.Abstractions;
 using Sip2Nostr.CallerList;
 using Sip2Nostr.Config;
 using Sip2Nostr.Dns;
-using Sip2Nostr.Hub;
+using Sip2Nostr.Pipeline;
 
 namespace Sip2Nostr.Sip;
 
-// Registers to the VoIP provider and hands each call to CallHub while the
+// Registers to the VoIP provider and hands each call to CallPipeline while the
 // caller is ringing. One REGISTER covers the account, and every INVITE it
 // receives is the same line. That line carries one call at a time, because
 // SIPUserAgent holds a single dialogue: any other INVITE gets 486 Busy Here.
@@ -266,9 +266,9 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
         }
     }
 
-    // Hands a ringing SIP call to CallHub and answers it only once a sink
+    // Hands a ringing SIP call to CallPipeline and answers it only once a stage
     // says it's ready to take it - see Call.cs for the contract and
-    // docs/hub-architecture.md for why the decision lives there.
+    // docs/pipeline.md for why the decision lives there.
     private async Task AcceptAndRouteCallAsync(SIPRequest inviteRequest, CancellationToken ct)
     {
         var ua = _userAgent!;
@@ -278,7 +278,7 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
         logger.Information("Selected SIP audio codec {AudioCodec} for the SDP answer.", selectedAudioFormat);
 
         // AcceptCall sends 100 Trying and 180 Ringing itself, so the caller
-        // hears ringback from here until a sink answers.
+        // hears ringback from here until a stage answers.
         var uas = ua.AcceptCall(inviteRequest);
         uas.ClientTransaction.OnAckReceived += (_, _, _, ackRequest) =>
         {
@@ -315,15 +315,15 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
         logger.Information("SIP call ringing with call-id {CallId}.", callId);
 
         // Wired up before the call is handed over (not after) so a caller
-        // hangup while a sink is still working on the call (waiting for a
+        // hangup while a stage is still working on the call (waiting for a
         // WebRTC answer, recording voicemail) is observed promptly instead
-        // of only surfacing when the sink gives up on its own.
+        // of only surfacing when the stage gives up on its own.
         var hangupTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void OnCallHungup(SIPDialogue _) => hangupTcs.TrySetResult();
 
         // A caller who gives up while the call is still ringing CANCELs the
         // INVITE rather than sending BYE, and OnCallHungup only ever fires
-        // for an established dialogue - so without this a sink would keep
+        // for an established dialogue - so without this a stage would keep
         // ringing Nostr (or start recording a voicemail) for a caller
         // who's already gone.
         void OnCallCancelled(ISIPServerUserAgent _, SIPRequest __)
@@ -334,7 +334,7 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
 
         // sipsorcery expires an INVITE transaction left ringing for
         // SIPTimings.MAX_RING_TIME (3 minutes); past that the call can no
-        // longer be answered, so it's over as far as any sink is concerned.
+        // longer be answered, so it's over as far as any stage is concerned.
         void OnNoRingTimeout(ISIPServerUserAgent _)
         {
             logger.Warning("SIP INVITE for call {CallId} timed out while ringing; it can no longer be answered.", callId);
@@ -378,7 +378,7 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
             }
         }
 
-        // Lazy, not a plain call: more than one sink can be handed the same
+        // Lazy, not a plain call: more than one stage can be handed the same
         // call (hold, then NosCall, then voicemail), and each has to see the
         // same single answer outcome rather than a second 200 OK attempt.
         var answerOnce = new Lazy<Task<bool>>(AnswerCallAsync, LazyThreadSafetyMode.ExecutionAndPublication);

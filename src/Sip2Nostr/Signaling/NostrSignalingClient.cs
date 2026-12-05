@@ -38,7 +38,7 @@ public sealed class NostrSignalingClient : IAsyncDisposable
 
     public NostrSignalingClient(NostrConfig config, string callId, ILogger logger)
     {
-        // BridgeNsec/TargetNpub are non-null here: only NosCallSink
+        // BridgeNsec/TargetNpub are non-null here: only NosCallStage
         // constructs this, and only when [nostr].enabled - the same
         // condition ConfigLoader.ValidateBridgeIdentity/
         // ValidateTargetAndRelays already validated both under. They're

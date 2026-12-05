@@ -82,9 +82,9 @@ public static class ConfigLoader
 
         // Every check in this block names a [voicemail] setting that's
         // only ever read when voicemail itself is on: ring_timeout_seconds
-        // and max_recording_seconds by NosCallSink/VoicemailSink,
+        // and max_recording_seconds by NosCallStage/VoicemailStage,
         // opus_resampler_quality and recording_filename by
-        // VoicemailSink.SaveRecordingAsync, delivery by
+        // VoicemailStage.SaveRecordingAsync, delivery by
         // Program.CreateVoicemailDeliveryBackend, and
         // transcription/blossom by whichever delivery backend that
         // resolves to - none of them constructed with voicemail disabled.
@@ -136,7 +136,7 @@ public static class ConfigLoader
                     $"different calls can't overwrite each other. Got \"{config.Voicemail.RecordingFilename}\".");
             }
 
-            // VoicemailSink.SaveRecordingAsync joins this straight onto
+            // VoicemailStage.SaveRecordingAsync joins this straight onto
             // recordings_dir - a rooted template would silently discard
             // recordings_dir entirely (Path.Combine's documented behavior),
             // and a ".." segment could escape it, so both are rejected here
@@ -215,7 +215,7 @@ public static class ConfigLoader
         }
 
         // bridge_nsec/target_npub/relays/dm_relays are never read at all
-        // when Nostr is disabled - NosCallSink/VoicemailSender aren't
+        // when Nostr is disabled - NosCallStage/VoicemailSender aren't
         // constructed, and Program.cs skips logging the bridge's npub too
         // (see there) - so validating their format then would block the
         // zero-Nostr local test path (docs/receiving-calls.md) over values
@@ -227,9 +227,9 @@ public static class ConfigLoader
         }
 
         // Same reasoning as above, the other way around: [sip].test_sound
-        // only matters to LocalTestAudioSink, which only exists when Nostr
+        // only matters to LocalTestAudioStage, which only exists when Nostr
         // is disabled; [voicemail].greeting_sound only matters to
-        // VoicemailSink, which is only wired in when both Nostr and
+        // VoicemailStage, which is only wired in when both Nostr and
         // voicemail are enabled (see Program.cs).
         if (!config.Nostr.Enabled)
         {
@@ -247,7 +247,7 @@ public static class ConfigLoader
         }
     }
 
-    // Gated on HoldActive like the checks above: HoldSink is only wired in then.
+    // Gated on HoldActive like the checks above: HoldStage is only wired in then.
     private static void ValidateHold(AppConfig config)
     {
         var hold = config.Hold;
@@ -284,7 +284,7 @@ public static class ConfigLoader
     }
 
     // Previously only parsed inside NostrSignalingClient, which
-    // NosCallSink constructs per-call (and, before that, as a side effect
+    // NosCallStage constructs per-call (and, before that, as a side effect
     // of Program.cs logging the bridge's npub) - so a malformed
     // bridge_nsec went unnoticed until the first real inbound call. There's
     // no way to fix a bad key by waiting, unlike a relay being briefly

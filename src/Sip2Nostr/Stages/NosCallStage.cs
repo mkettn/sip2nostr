@@ -1,30 +1,30 @@
 using Serilog;
 using SIPSorcery.Net;
 using Sip2Nostr.Config;
-using Sip2Nostr.Hub;
+using Sip2Nostr.Pipeline;
 using Sip2Nostr.Signaling;
 using Sip2Nostr.Sip;
 
-namespace Sip2Nostr.Sinks;
+namespace Sip2Nostr.Stages;
 
 // Rings the callee over Nostr/WebRTC signaling (NIP-17 DMs carrying SDP
 // offer/answer and ICE candidates - see NostrSignalingClient). The SIP
 // leg is only answered once a real WebRTC answer comes back, so the
 // caller hears ringback for as long as the callee's device is ringing. If
 // ringTimeoutSeconds is set and nobody answers within it, declines so
-// VoicemailSink gets a turn, leaving the call ringing for it to answer; if unset, rings until the caller hangs
+// VoicemailStage gets a turn, leaving the call ringing for it to answer; if unset, rings until the caller hangs
 // up. A hangup from the callee ends the call at either stage - declining
 // straight away if it arrives while their device is still ringing, ending
 // the SIP leg if it arrives mid-call. The caller giving up first is
 // handled symmetrically: a Nostr hangup goes out so the callee's device
 // stops ringing too, the same as an explicit ring-timeout decline.
-public sealed class NosCallSink(
+public sealed class NosCallStage(
     NostrConfig nostrConfig,
     WebRtcConfig webRtcConfig,
     int? ringTimeoutSeconds,
-    ILogger logger)
+    ILogger logger) : ICallStage
 {
-    public async Task<bool> TryHandleAsync(Call call, CancellationToken ct)
+    public async Task<StageResult> RunAsync(Call call, CancellationToken ct)
     {
         // Matched to the SIP leg's codec, not a fixed choice: RTP frames
         // are relayed unchanged between the two legs (see RtpAudioFrame),
@@ -111,14 +111,14 @@ public sealed class NosCallSink(
                 // others - what makes this land isn't the relay
                 // connection (still open here regardless) but whether the
                 // publish gets to finish before the process exits, which
-                // is CallHub.DrainAsync's job, not this method's.
+                // is CallPipeline.DrainAsync's job, not this method's.
                 if (!calleeHangup.IsCompleted)
                 {
                     await SendHangupSafeAsync(signaling, call.CallId, "sip2nostr shutting down");
                 }
 
                 pc.close();
-                return true;
+                return StageResult.Done;
             }
 
             if (call.WhenRemoteHungUp.IsCompleted)
@@ -142,7 +142,7 @@ public sealed class NosCallSink(
                 }
 
                 pc.close();
-                return true;
+                return StageResult.Done;
             }
 
             if (!answerTask.IsCompleted)
@@ -167,7 +167,7 @@ public sealed class NosCallSink(
 
                 StopBridging();
                 pc.close();
-                return false;
+                return StageResult.Continue;
             }
 
             var answerSdp = await answerTask;
@@ -181,7 +181,7 @@ public sealed class NosCallSink(
                 call.CallId);
             StopBridging();
             pc.close();
-            return true;
+            return StageResult.Done;
         }
         catch (Exception exception)
         {
@@ -191,13 +191,13 @@ public sealed class NosCallSink(
                 call.CallId);
             StopBridging();
             pc.close();
-            return false;
+            return StageResult.Continue;
         }
 
         // Answered here, not before the offer went out: the caller hears
         // ringback for as long as the Nostr side is ringing, and a call
-        // this sink ends up declining is still unanswered when
-        // VoicemailSink gets it. Deliberately outside the try above - a
+        // this stage ends up declining is still unanswered when
+        // VoicemailStage gets it. Deliberately outside the try above - a
         // failure to answer a call the callee has already picked up is not
         // something voicemail should get a turn at.
         if (!await call.AnswerAsync())
@@ -208,13 +208,13 @@ public sealed class NosCallSink(
             StopBridging();
             await SendHangupSafeAsync(signaling, call.CallId, "sip leg could not be answered");
             pc.close();
-            return true;
+            return StageResult.Done;
         }
 
         // Either leg can end a bridged call, and the SIP leg only learns
         // about a Nostr-side hangup from the signaling event - closing the
         // peer connection alone would leave the caller on a silent call.
-        // CallHub's own finally hangs the SIP leg up once this returns.
+        // CallPipeline's own finally hangs the SIP leg up once this returns.
         // connectionLossWatcher covers the third way this can end: the
         // callee's device is simply gone (no internet, force-quit) and
         // never gets to send a hangup at all - see
@@ -276,7 +276,7 @@ public sealed class NosCallSink(
 
         StopBridging();
         pc.close();
-        return true;
+        return StageResult.Done;
     }
 
     private static string DescribeReason(string reason) =>

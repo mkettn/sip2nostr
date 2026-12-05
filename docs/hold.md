@@ -3,7 +3,7 @@
 A caller on neither `[callerlist]` list can be kept busy while sip2nostr
 tells you about them. The call is answered, `target_npub` gets a Nostr DM
 naming the caller, the caller hears a sound file (or silence), and only
-when the delay is over does `NosCallSink` ring you. Opt-in:
+when the delay is over does `NosCallStage` ring you. Opt-in:
 `[hold].enabled` defaults to `false`, and it only applies with
 `[nostr].enabled = true`.
 
@@ -13,10 +13,10 @@ instead of rejected (see `docs/caller-allowlist.md`).
 
 ## Flow
 
-`Sinks/HoldSink.cs` is first on the route (see
-`docs/hub-architecture.md`):
+`Stages/HoldStage.cs` is first in the pipeline (see
+`docs/pipeline.md`):
 
-1. A caller who isn't unlisted is declined, so `NosCallSink` gets the
+1. A caller who isn't unlisted is declined, so `NosCallStage` gets the
    still-ringing call as usual.
 2. Otherwise the call is answered - audio can only be played on an
    answered call, so ringback stops here and a per-answered-call carrier
@@ -24,8 +24,8 @@ instead of rejected (see `docs/caller-allowlist.md`).
 3. A DM goes to `target_npub` (`HoldNoticeJob`, sent by
    `Voicemail/VoicemailSender.cs`): "Call from 4930... is on hold -
    ringing you in about 20s."
-4. The sound plays for the delay, then the sink declines and
-   `NosCallSink` rings you. The caller hears silence until you answer;
+4. The sound plays for the delay, then the stage declines and
+   `NosCallStage` rings you. The caller hears silence until you answer;
    `[voicemail]` takes over as usual if you don't, and if nothing does
    the caller stays answered and silent until they hang up.
 

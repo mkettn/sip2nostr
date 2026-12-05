@@ -1,7 +1,7 @@
-namespace Sip2Nostr.Hub;
+namespace Sip2Nostr.Pipeline;
 
 // Bidirectional RTP audio for one call - see RtpAudioFrame for why RTP,
-// not PCM, is the hub's fixed exchange format for relayed audio.
+// not PCM, is the pipeline's fixed exchange format for relayed audio.
 public interface ICallAudio
 {
     event Action<RtpAudioFrame> OnAudioReceived;
@@ -11,6 +11,6 @@ public interface ICallAudio
 
     // Send one codec-encoded sample generated locally - matches
     // AudioExtrasSource.OnAudioSourceEncodedSample's signature, see
-    // docs/hub-architecture.md for why.
+    // docs/pipeline.md for why.
     void SendEncodedSample(uint durationRtpUnits, byte[] sample);
 }

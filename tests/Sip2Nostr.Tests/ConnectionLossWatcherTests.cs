@@ -1,5 +1,5 @@
 using SIPSorcery.Net;
-using Sip2Nostr.Sinks;
+using Sip2Nostr.Stages;
 using Xunit;
 
 namespace Sip2Nostr.Tests;
@@ -42,7 +42,7 @@ public class ConnectionLossWatcherTests
     [Fact]
     public void PrimingWithConnectedIsANoOp()
     {
-        // Simulates NosCallSink priming the watcher with the connection's
+        // Simulates NosCallStage priming the watcher with the connection's
         // current state right after subscribing, on a connection that
         // was already healthy - the common case, since ICE having
         // already failed before anything was listening is the rare one

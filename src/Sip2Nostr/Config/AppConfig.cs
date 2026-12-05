@@ -53,7 +53,7 @@ public sealed class AppConfig
     [property: TomlPropertyName("hold")]
     public HoldConfig Hold { get; init; } = new();
 
-    // HoldSink is only on the Nostr route (see Program.cs), so [hold] is
+    // HoldStage is only in the Nostr pipeline (see CallPipeline.Build), so [hold] is
     // inert with [nostr].enabled = false.
     [property: TomlIgnore]
     public bool HoldActive => Nostr.Enabled && Hold.Enabled;
@@ -76,7 +76,7 @@ public sealed class SipConfig
     [property: TomlPropertyName("contact_host")]
     public string? ContactHost { get; init; }
 
-    // Only played by LocalTestAudioSink, i.e. with [nostr].enabled = false.
+    // Only played by LocalTestAudioStage, i.e. with [nostr].enabled = false.
     [property: TomlPropertyName("test_sound")]
     public string? TestSound { get; init; }
 }
@@ -105,7 +105,7 @@ public sealed class NostrConfig
     public bool Enabled { get; init; } = true;
 
     // Deliberately NOT [TomlRequired]/required, unlike [sip]
-    // above: these three are only needed when enabled is true (NosCallSink
+    // above: these three are only needed when enabled is true (NosCallStage
     // isn't even constructed otherwise - see Program.cs), so a config that
     // disables Nostr shouldn't have to provide them at all - not even a
     // placeholder. ConfigLoader.ValidateBridgeIdentity/ValidateTargetAndRelays
@@ -131,7 +131,7 @@ public sealed class WebRtcConfig
     public string? TurnServer { get; init; }
 
     // How long a bridged call's WebRTC connection can sit in
-    // "disconnected" before NosCallSink's ConnectionLossWatcher gives up
+    // "disconnected" before NosCallStage's ConnectionLossWatcher gives up
     // on it recovering - long enough to ride out a brief network blip,
     // short enough that a caller isn't stuck on dead air for minutes. See
     // docs/propagating-to-nostr.md.
@@ -205,7 +205,7 @@ public sealed class CallerListConfig
     public List<string> Whitelist { get; init; } = [];
 }
 
-// Holds callers on neither [callerlist] list before NosCallSink rings the
+// Holds callers on neither [callerlist] list before NosCallStage rings the
 // callee - see docs/hold.md. Opt-in (disabled by default).
 public sealed class HoldConfig
 {
@@ -242,7 +242,7 @@ public sealed class VoicemailConfig
     // Neither delivery mode inlines the recording in the DM itself
     // ("text" sends a transcript, "audio" sends a Blossom upload's URL -
     // see docs/voicemail.md), so this isn't a size budget - just a
-    // sanity limit on how much PCM VoicemailSink buffers in memory while
+    // sanity limit on how much PCM VoicemailStage buffers in memory while
     // recording. ConfigLoader caps it at
     // VoicemailBudget.MaxRecordingSecondsCeiling so it can't itself
     // become unbounded.

@@ -7,7 +7,7 @@ namespace Sip2Nostr.Sip;
 // Encodes/decodes 16-bit mono PCM as Opus entirely in-process via
 // Concentus (a pure C# port of libopus) and Concentus.Oggfile - no
 // external process dependency. Used both for voicemail recordings
-// (Sinks/VoicemailSink.cs) and for decoding configured sound files
+// (Stages/VoicemailStage.cs) and for decoding configured sound files
 // (Shared/SoundFileResolver.cs).
 public static class OpusCodec
 {

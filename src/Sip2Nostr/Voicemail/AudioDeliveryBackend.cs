@@ -68,7 +68,7 @@ public sealed class AudioDeliveryBackend(
         var blobHashHex = Convert.ToHexString(SHA256.HashData(blob)).ToLowerInvariant();
 
         // Non-null here: a job only ever reaches this queue via
-        // VoicemailSink/NosCallSink, both only constructed when
+        // VoicemailStage/NosCallStage, both only constructed when
         // [nostr].enabled (see Program.cs) - the same condition
         // ConfigLoader validated bridge_nsec under.
         var bridgeKeys = Keys.Parse(nostrConfig.BridgeNsec!);

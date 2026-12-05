@@ -8,7 +8,7 @@ namespace Sip2Nostr.CallerList;
 // whitelisted numbers are allowed. An empty whitelist means blacklist-only
 // mode: anything not blacklisted is NoMatch, left for CallerListGate to
 // resolve to "allowed" by default. denyUnlisted = false (call hold is on
-// for unlisted callers - see HoldSink) makes a non-whitelisted number
+// for unlisted callers - see HoldStage) makes a non-whitelisted number
 // NoMatch too, so it reaches the hold instead of being rejected.
 public sealed class ConfigCallerListProvider : ICallerListProvider
 {

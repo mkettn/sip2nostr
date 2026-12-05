@@ -1,6 +1,6 @@
 using SIPSorcery.Net;
 
-namespace Sip2Nostr.Sinks;
+namespace Sip2Nostr.Stages;
 
 // Debounces RTCPeerConnection.onconnectionstatechange so a momentary ICE
 // blip (a brief Wi-Fi drop, a NAT rebind) doesn't end a bridged call the
@@ -80,7 +80,7 @@ public sealed class ConnectionLossWatcher(TimeSpan grace) : IDisposable
                 case RTCPeerConnectionState.@new:
                 case RTCPeerConnectionState.connecting:
                 case RTCPeerConnectionState.closed:
-                    // "closed" is reached via NosCallSink's own
+                    // "closed" is reached via NosCallStage's own
                     // pc.close() during ordinary teardown, not a failure
                     // signal - treating it as connection loss would make
                     // every normal hangup look like one. "new"/

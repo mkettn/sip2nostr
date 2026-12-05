@@ -131,7 +131,7 @@ public sealed class VoicemailSender : IAsyncDisposable
         }
 
         // Non-null here: a job only ever reaches this queue via
-        // VoicemailSink/NosCallSink, both only constructed when
+        // VoicemailStage/NosCallStage, both only constructed when
         // [nostr].enabled (see Program.cs) - the same condition
         // ConfigLoader validated bridge_nsec/target_npub under.
         var bridgeKeys = Keys.Parse(_nostrConfig.BridgeNsec!);

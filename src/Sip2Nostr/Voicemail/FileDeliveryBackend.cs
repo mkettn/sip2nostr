@@ -5,7 +5,7 @@ namespace Sip2Nostr.Voicemail;
 // [voicemail].delivery = "file" (the default): no upload, no
 // transcription - the recording is just saved to recordings_dir (as
 // every mode does, unconditionally, before a delivery backend ever runs
-// - see Sinks/VoicemailSink.cs) and a plain-text notice goes out instead
+// - see Stages/VoicemailStage.cs) and a plain-text notice goes out instead
 // of the recording itself, for the operator to fetch and play by hand.
 // The zero-setup option: nothing here needs blossom_servers or
 // the transcription_* settings configured.
