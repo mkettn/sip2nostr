@@ -25,9 +25,7 @@ can reuse the same sinks without reimplementing that logic.
   to. A future source (a modem's ALSA/D-Bus line, say) implements the same
   interface and needs no changes anywhere else.
 - **`Call`** (`Hub/Call.cs`) is the source-agnostic handle a sink works
-  with: a call-id, the caller's number, the source's own line label (for
-  per-line sink behavior, e.g. `LocalTestAudioSink`'s test sound), an
-  `ICallAudio`, a way to answer, a way to hang up, and a task that
+  with: a call-id, the caller's number, an `ICallAudio`, a way to answer, a way to hang up, and a task that
   completes when the call ends. A `Call` arrives *ringing*: nothing is
   answered until a sink calls `AnswerAsync`, so a sink has to answer
   before it can bridge or record anything - see "Who answers, and when"

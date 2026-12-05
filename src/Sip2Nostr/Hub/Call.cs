@@ -8,13 +8,11 @@ namespace Sip2Nostr.Hub;
 // so a sink has to answer before using Audio. AnswerAsync answers at most
 // once per call - every sink offered the call sees the same outcome - and
 // returns false if the call can no longer be answered (the caller gave
-// up, or the source couldn't answer it). LineLabel is the source's own
-// addressable identity for this call (a SIP [[lines]] entry's label
-// today); AudioFormat is the codec Audio's RTP frames are encoded with.
+// up, or the source couldn't answer it). AudioFormat is the codec Audio's
+// RTP frames are encoded with.
 public sealed record Call(
     string CallId,
     string CallerNumber,
-    string? LineLabel,
     AudioFormat AudioFormat,
     ICallAudio Audio,
     Func<Task<bool>> AnswerAsync,

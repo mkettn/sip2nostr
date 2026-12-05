@@ -326,7 +326,7 @@ so there's no engine selection setting - just its own requirements:
     that knows how to turn them into samples.
   - `SaveRecordingAsync` encodes the buffered PCM samples to Opus via
     `Sip/OpusCodec.Encode` (pure logic, unit tested; also used to
-    decode `[[lines]].sound`/`[voicemail].greeting_sound` files in
+    decode `[sip].test_sound`/`[voicemail].greeting_sound` files in
     `Shared/SoundFileResolver.cs` - see `docs/sound-files.md` for the
     format it requires and how a misconfigured file degrades) before
     writing the result under `recordings_dir` - so the file on disk is

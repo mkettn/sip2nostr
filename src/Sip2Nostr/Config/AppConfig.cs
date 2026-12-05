@@ -13,8 +13,8 @@ namespace Sip2Nostr.Config;
 // ConfigLoader.Load) for a missing key, before any of that.
 //
 // `required`/`[TomlRequired]` is only for a value every config needs
-// regardless of which features are turned on - [sip]/[[lines]] are the
-// only genuine examples of that here. A value that's only needed when
+// regardless of which features are turned on - [sip] is the only
+// genuine example of that here. A value that's only needed when
 // some other setting enables it (NostrConfig's own bridge_nsec/
 // target_npub/relays, needed only when [nostr].enabled) is deliberately
 // NOT required at this level - it gets a normal optional/defaulted
@@ -33,10 +33,6 @@ public sealed class AppConfig
 
     [property: TomlPropertyName("dns")]
     public DnsConfig Dns { get; init; } = new();
-
-    [property: TomlPropertyName("lines")]
-    [property: TomlRequired]
-    public required List<LineConfig> Lines { get; init; }
 
     [property: TomlPropertyName("nostr")]
     [property: TomlRequired]
@@ -80,8 +76,9 @@ public sealed class SipConfig
     [property: TomlPropertyName("contact_host")]
     public string? ContactHost { get; init; }
 
-    [property: TomlPropertyName("rtp_port")]
-    public int RtpPort { get; init; } = 8000;
+    // Only played by LocalTestAudioSink, i.e. with [nostr].enabled = false.
+    [property: TomlPropertyName("test_sound")]
+    public string? TestSound { get; init; }
 }
 
 // Falls back to the system resolver unless enabled = true - see
@@ -102,26 +99,12 @@ public sealed class DnsConfig
     public int TimeoutMs { get; init; } = 2000;
 }
 
-public sealed class LineConfig
-{
-    [property: TomlPropertyName("uri")]
-    [property: TomlRequired]
-    public required string Uri { get; init; }
-
-    [property: TomlPropertyName("label")]
-    [property: TomlRequired]
-    public required string Label { get; init; }
-
-    [property: TomlPropertyName("sound")]
-    public string? Sound { get; init; }
-}
-
 public sealed class NostrConfig
 {
     [property: TomlPropertyName("enabled")]
     public bool Enabled { get; init; } = true;
 
-    // Deliberately NOT [TomlRequired]/required, unlike [sip]/[[lines]]
+    // Deliberately NOT [TomlRequired]/required, unlike [sip]
     // above: these three are only needed when enabled is true (NosCallSink
     // isn't even constructed otherwise - see Program.cs), so a config that
     // disables Nostr shouldn't have to provide them at all - not even a
@@ -272,7 +255,7 @@ public sealed class VoicemailConfig
     [property: TomlPropertyName("opus_resampler_quality")]
     public int OpusResamplerQuality { get; init; } = Sip2Nostr.Shared.VoicemailBudget.OpusResamplerQuality;
 
-    // Optional. Same format rules as [[lines]].sound: raw 8 kHz 16-bit PCM
+    // Optional. Same format rules as [sip].test_sound: raw 8 kHz 16-bit PCM
     // works directly, mono Opus (.opus) is decoded in-process. Falls back
     // to a short tone if unset.
     [property: TomlPropertyName("greeting_sound")]

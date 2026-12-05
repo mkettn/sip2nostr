@@ -161,7 +161,6 @@ public class CallHubTests
             Call = new Call(
                 "call-id",
                 number,
-                "line",
                 new AudioFormat(SDPWellKnownMediaFormatsEnum.PCMA),
                 new FakeAudio(),
                 () =>

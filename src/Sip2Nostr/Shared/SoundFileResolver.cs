@@ -12,7 +12,7 @@ namespace Sip2Nostr.Shared;
 // a mono decoder) - not what's recommended/tested (see
 // docs/sound-files.md), but not rejected either; nothing here actually
 // inspects channel count, only the .opus extension. Shared by
-// [[lines]].sound (LocalTestAudioSink) and [voicemail].greeting_sound
+// [sip].test_sound (LocalTestAudioSink) and [voicemail].greeting_sound
 // (VoicemailSink) - see docs/voicemail.md.
 public static class SoundFileResolver
 {

@@ -1,7 +1,6 @@
 using Serilog;
 using SIPSorcery.Media;
 using SIPSorceryMedia.Abstractions;
-using Sip2Nostr.Config;
 using Sip2Nostr.Hub;
 using Sip2Nostr.Shared;
 
@@ -9,19 +8,17 @@ namespace Sip2Nostr.Sinks;
 
 // Local-only fallback for [nostr].enabled = false (dev/testing without a
 // Nostr relay): answers straight away - there's no ring/answer decision
-// to make here - then plays a per-line test sound (or a sine wave if none is
+// to make here - then plays [sip].test_sound (or a sine wave if none is
 // configured) on loop until the caller hangs up, via SIPSorcery's own
 // AudioExtrasSource wired into Call.Audio.SendEncodedSample. Never
 // records or forwards anywhere.
 public sealed class LocalTestAudioSink(
-    IReadOnlyList<LineConfig> lines,
+    string? testSound,
     string configDirectory,
     ILogger logger) : ICallSink
 {
     public async Task<bool> TryHandleAsync(Call call, CancellationToken ct)
     {
-        var matchedLine = lines.FirstOrDefault(line => line.Label == call.LineLabel);
-
         if (!await call.AnswerAsync())
         {
             logger.Information("Call {CallId} was gone before test audio could start.", call.CallId);
@@ -31,7 +28,7 @@ public sealed class LocalTestAudioSink(
         var testAudioSource = new AudioExtrasSource(new AudioEncoder(), new AudioSourceOptions { AudioSource = AudioSourcesEnum.Silence });
         testAudioSource.SetAudioSourceFormat(call.AudioFormat);
         testAudioSource.OnAudioSourceEncodedSample += call.Audio.SendEncodedSample;
-        ConfigureTestAudioSource(testAudioSource, matchedLine);
+        ConfigureTestAudioSource(testAudioSource);
 
         try
         {
@@ -46,14 +43,14 @@ public sealed class LocalTestAudioSink(
         return true;
     }
 
-    private void ConfigureTestAudioSource(AudioExtrasSource testAudioSource, LineConfig? matchedLine)
+    private void ConfigureTestAudioSource(AudioExtrasSource testAudioSource)
     {
-        if (!string.IsNullOrWhiteSpace(matchedLine?.Sound))
+        if (!string.IsNullOrWhiteSpace(testSound))
         {
-            var soundPath = SoundFileResolver.Resolve(matchedLine.Sound, configDirectory, logger);
+            var soundPath = SoundFileResolver.Resolve(testSound, configDirectory, logger);
             if (soundPath is not null)
             {
-                logger.Information("Playing local test sound {SoundPath} on loop for line {LineLabel}.", soundPath, matchedLine.Label);
+                logger.Information("Playing local test sound {SoundPath} on loop.", soundPath);
                 testAudioSource.SetSource(new AudioSourceOptions
                 {
                     AudioSource = AudioSourcesEnum.Music,
@@ -64,13 +61,12 @@ public sealed class LocalTestAudioSink(
             }
 
             logger.Warning(
-                "Configured sound file {SoundPath} for line {LineLabel} could not be used; sending sine wave instead.",
-                matchedLine.Sound,
-                matchedLine.Label);
+                "Configured sound file {SoundPath} could not be used; sending sine wave instead.",
+                testSound);
         }
         else
         {
-            logger.Information("No line sound configured; sending sine wave test audio.");
+            logger.Information("No test sound configured; sending sine wave test audio.");
         }
 
         testAudioSource.SetSource(AudioSourcesEnum.SineWave);

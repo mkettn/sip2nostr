@@ -258,7 +258,7 @@ try
     }
     else
     {
-        sinks.Add(new LocalTestAudioSink(config.Lines, config.ConfigDirectory, Log.Logger.ForContext<LocalTestAudioSink>()));
+        sinks.Add(new LocalTestAudioSink(config.Sip.TestSound, config.ConfigDirectory, Log.Logger.ForContext<LocalTestAudioSink>()));
     }
 
     var hub = new CallHub(sinks, Log.Logger.ForContext<CallHub>());

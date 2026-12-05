@@ -12,9 +12,9 @@ Since the hub-architecture refactor (see `docs/hub-architecture.md`),
 owning the SIP leg and deciding what to do with a call are two separate
 concerns. `SipCallSource` (an `ICallSource`) registers once for the whole
 SIP trunk (`[sip]` in `config.toml`), keeps a single `SIPUserAgent`
-listening for inbound `INVITE` requests on UDP port 5060, and accepts
-every call itself — regardless of which configured `[[lines]]` DID it
-targets. It raises `OnIncomingCall` with a transport-agnostic `Call` while
+listening for inbound `INVITE` requests on UDP port 5060, and treats
+every `INVITE` it receives as a call on its one line, one call at a time.
+It raises `OnIncomingCall` with a transport-agnostic `Call` while
 the caller is still ringing, and `CallHub` routes that through the
 configured `ICallSink` chain (`NosCallSink`, `VoicemailSink`,
 `LocalTestAudioSink`). The `200 OK` goes out only when a sink calls
@@ -45,17 +45,17 @@ something is actually ready to take the call.
 1. **Registration.** At startup, `SipCallSource.StartAsync` resolves the
    provider host through the configurable DNS resolver (see below),
    builds one `SIPRegistrationUserAgent` for the whole account, and starts
-   it. A single successful `REGISTER` covers every configured line; the
-   `[[lines]]` entries are DIDs that can ring on that one registration, not
-   separate accounts.
+   it. Whatever number the provider routes to that account rings the same
+   line.
 
 2. **Inbound `INVITE` dispatch.** `SIPUserAgent.OnIncomingCall` fires for
-   every inbound `INVITE`. `SipCallSource.HandleIncomingCall` matches the
-   `INVITE`'s Request-URI user part against the configured `[[lines]]`
-   entries — this becomes `Call.LineLabel`, which `LocalTestAudioSink` uses
-   to pick a per-line sound; there is still no per-line routing decision for
-   the Nostr path (see Blind Spots). The call is then handled by
-   `SipCallSource.AcceptAndRouteCallAsync`.
+   every inbound `INVITE`. The line carries one call at a time:
+   `SIPUserAgent` holds a single dialogue, and its `OnCallHungup` isn't
+   per-call, so while a call is in progress `SipCallSource.HandleIncomingCall`
+   answers any further `INVITE` with `486 Busy Here` straight away, without
+   ringing it first. Otherwise the call is handled by
+   `SipCallSource.AcceptAndRouteCallAsync`, and the line is free again once
+   that returns - after every sink is done with the call and it's hung up.
 
 3. **Codec selection.** `SelectOfferedG711Format` scans the offered SDP's
    `m=audio` payload list for RTP payload type `8` (PCMA) or `0` (PCMU) and
@@ -86,7 +86,7 @@ something is actually ready to take the call.
 
    - **Local test audio (`LocalTestAudioSink`, verified):** answers
      immediately, then plays either a
-     configured sound file (`[[lines]].sound`, decoded to raw 8 kHz PCM
+     configured sound file (`[sip].test_sound`, decoded to raw 8 kHz PCM
      in-process via `Sip/OpusCodec.cs` if it isn't already
      `.pcm`/`.raw`/`.s16le` - see `docs/sound-files.md` for what's
      actually supported) or a sine wave test tone on loop over
@@ -173,9 +173,6 @@ registrar.
   end-to-end** against a real NosCall install over NIP-AC — see
   `docs/propagating-to-nostr.md` for the protocol and its own blind spots
   (TURN/NAT coverage, staleness/dedup, etc.).
-- **No per-line routing.** Every configured `[[lines]]` DID rings the same
-  `target_npub` once Nostr signaling is enabled; the matched line is
-  currently used for logging only.
 - **Answer-timeout fallback: implemented, opt-in, not yet verified
   end-to-end.** `[voicemail].enabled` is `false` by default. If turned on
   and the Nostr side never answers within `ring_timeout_seconds` (default
@@ -192,11 +189,10 @@ registrar.
   expires the transaction. Only matters when nothing picks up for minutes
   — with `[voicemail]` enabled, `ring_timeout_seconds` (default 20s) ends
   the ringing long before either.
-- **Concurrent calls are untested.** Only one inbound call has been
-  exercised at a time. Whether two simultaneous calls' `RTPSession`s
-  collide, and whether the WebRTC path's per-call
-  `RTCPeerConnection`/`RTPSession` pair is safely reentrant, has not been
-  checked.
+- **Busy rejection is unverified against a real trunk.** A second call
+  during an active one gets `486 Busy Here` from `SipCallSource`, but what
+  the provider does with that (busy tone, its own voicemail, call
+  waiting) hasn't been observed.
 - **Registration renewal over a long run is unobserved.** Testing so far
   covers a single registration cycle within its `expiry` window; renewal
   behavior as the registration approaches expiry (and any retry behavior

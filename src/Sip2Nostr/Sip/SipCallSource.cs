@@ -15,11 +15,12 @@ using Sip2Nostr.Hub;
 namespace Sip2Nostr.Sip;
 
 // Registers to the VoIP provider and raises OnIncomingCall for CallHub to
-// route while the caller is ringing. One REGISTER covers the whole account
-// - [sip] carries a single set of credentials for the trunk; [[lines]] are
-// the DIDs that can ring on it. In the MVP every line rings the same
-// target_npub (no per-line routing yet), so the matched line is only used
-// for logging and for LocalTestAudioSink's per-line sound.
+// route while the caller is ringing. One REGISTER covers the account, and
+// every INVITE it receives is the same line. That line carries one call at
+// a time: SIPUserAgent holds a single dialogue, and its OnCallHungup fires
+// for whichever dialogue that is, so a second concurrent call would end
+// the first one's Call or be rejected only after it had already rung the
+// sinks.
 public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSource, IAsyncDisposable
 {
     private const int RegistrationExpirySeconds = 3600;
@@ -45,6 +46,7 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
     private bool _hasLoggedOperational;
     private string? _contactHost;
     private readonly ConcurrentDictionary<string, byte> _loggedInviteCallIds = new();
+    private int _callInProgress;
 
     public event Func<Call, Task>? OnIncomingCall;
 
@@ -198,27 +200,40 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
 
     private void HandleIncomingCall(SIPUserAgent ua, SIPRequest inviteRequest, CancellationToken ct)
     {
-        var matchedLine = config.Lines.FirstOrDefault(l =>
-            SIPURI.TryParse(l.Uri, out var lineUri) && lineUri.User == inviteRequest.URI.User);
-        var label = matchedLine?.Label ?? "(unmatched line)";
         logger.Information(
-            "Incoming SIP call for {RequestUri}; line: {LineLabel}; from: {FromUri}.",
+            "Incoming SIP call for {RequestUri}; from: {FromUri}.",
             inviteRequest.URI,
-            label,
             inviteRequest.Header.From?.FromURI);
 
-        _ = HandleIncomingCallSafeAsync(ua, inviteRequest, matchedLine, ct);
+        if (Interlocked.CompareExchange(ref _callInProgress, 1, 0) != 0)
+        {
+            logger.Information(
+                "Already on a call; rejecting the call from {FromUri} as busy.",
+                inviteRequest.Header.From?.FromURI);
+            RejectBusy(inviteRequest);
+            return;
+        }
+
+        _ = HandleIncomingCallSafeAsync(ua, inviteRequest, ct);
+    }
+
+    // Not ua.AcceptCall(...).Reject(...): AcceptCall sends 180 Ringing
+    // before it can be rejected, so the busy caller would briefly hear
+    // ringback.
+    private void RejectBusy(SIPRequest inviteRequest)
+    {
+        var transaction = new UASInviteTransaction(_sipTransport, inviteRequest, null);
+        transaction.SendFinalResponse(SIPResponse.GetResponse(inviteRequest, SIPResponseStatusCodesEnum.BusyHere, null));
     }
 
     private async Task HandleIncomingCallSafeAsync(
         SIPUserAgent ua,
         SIPRequest inviteRequest,
-        LineConfig? matchedLine,
         CancellationToken ct)
     {
         try
         {
-            await AcceptAndRouteCallAsync(ua, inviteRequest, matchedLine, ct);
+            await AcceptAndRouteCallAsync(ua, inviteRequest, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -228,6 +243,10 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
         {
             logger.Error(exception, "Incoming call handling failed for {RequestUri}.", inviteRequest.URI);
         }
+        finally
+        {
+            Volatile.Write(ref _callInProgress, 0);
+        }
     }
 
     // Hands a ringing SIP call to CallHub and answers it only once a sink
@@ -236,7 +255,6 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
     private async Task AcceptAndRouteCallAsync(
         SIPUserAgent ua,
         SIPRequest inviteRequest,
-        LineConfig? matchedLine,
         CancellationToken ct)
     {
         logger.Information("Accepting SIP call for {RequestUri}.", inviteRequest.URI);
@@ -353,7 +371,6 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
         var call = new Call(
             callId,
             callerNumber,
-            matchedLine?.Label,
             new AudioFormat(selectedAudioFormat),
             new RtpSessionCallAudio(sipMediaSession),
             () => answerOnce.Value,
@@ -393,11 +410,10 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
 
         try
         {
-            // ua (the shared _userAgent) only ever raises one incoming call
-            // at a time in practice, but OnIncomingCall is a public event -
-            // await every subscriber explicitly rather than Invoke(), which
-            // on a multicast delegate only awaits whichever Task the last
-            // subscriber returned.
+            // Not Invoke(): on a multicast delegate that only awaits
+            // whichever Task the last subscriber returned, and the busy
+            // gate in HandleIncomingCall relies on this returning only
+            // once the call is over.
             if (OnIncomingCall is not null)
             {
                 foreach (var handler in OnIncomingCall.GetInvocationList())

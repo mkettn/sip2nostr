@@ -14,21 +14,17 @@ public class ConfigLoaderTests
     private const string TargetNpub = "npub1mn44lshdqvxmrulx0xveghc4w0jwwl6dxl5vd8hvayt342ehxcrssmgts5";
 
     // [nostr].enabled = false here on purpose: target_npub/relays/dm_relays
-    // and [[lines]].sound are only ever read when Nostr is enabled (or, for
+    // and [sip].test_sound are only ever read when Nostr is enabled (or, for
     // greeting_sound, when voicemail is also enabled - see Program.cs), so
     // ConfigLoader only validates their *format* in that case; this fixture
     // exercises everything that's validated regardless (bridge_nsec, the
-    // voicemail numeric/filename checks, [[lines]].sound). NostrEnabledToml
+    // voicemail numeric/filename checks, [sip].test_sound). NostrEnabledToml
     // below covers the gated checks.
     private const string MinimalValidToml = $"""
         [sip]
         provider_host = "sip.example.com"
         username = "user"
         password = "pass"
-
-        [[lines]]
-        uri = "sip:+15551234@sip.example.com"
-        label = "main"
 
         [nostr]
         enabled = false
@@ -42,10 +38,6 @@ public class ConfigLoaderTests
         provider_host = "sip.example.com"
         username = "user"
         password = "pass"
-
-        [[lines]]
-        uri = "sip:+15551234@sip.example.com"
-        label = "main"
 
         [nostr]
         enabled = true
@@ -1118,19 +1110,19 @@ public class ConfigLoaderTests
     }
 
     [Fact]
-    public void Load_MissingLineSoundFile_ThrowsWithLineLabel()
+    public void Load_MissingTestSoundFile_ThrowsNamingTheSetting()
     {
-        // [[lines]].sound only matters to LocalTestAudioSink, wired in only
+        // [sip].test_sound only matters to LocalTestAudioSink, wired in only
         // when [nostr] is disabled - see Program.cs - so this uses
         // MinimalValidToml (enabled = false), not NostrEnabledToml.
         var toml = MinimalValidToml.Replace(
-            "label = \"main\"",
-            "label = \"main\"\nsound = \"does-not-exist.opus\"");
+            "password = \"pass\"",
+            "password = \"pass\"\ntest_sound = \"does-not-exist.opus\"");
         var path = WriteTempConfig(toml);
         try
         {
             var exception = Assert.Throws<ConfigurationException>(() => ConfigLoader.Load(path));
-            Assert.Contains("main", exception.Message);
+            Assert.Contains("[sip].test_sound", exception.Message);
         }
         finally
         {
@@ -1139,19 +1131,19 @@ public class ConfigLoaderTests
     }
 
     [Fact]
-    public void Load_InvalidLineSoundWhenNostrEnabled_Succeeds()
+    public void Load_InvalidTestSoundWhenNostrEnabled_Succeeds()
     {
-        // The inverse of Load_MissingLineSoundFile_ThrowsWithLineLabel:
+        // The inverse of Load_MissingTestSoundFile_ThrowsNamingTheSetting:
         // LocalTestAudioSink never runs when [nostr] is enabled, so a
-        // broken [[lines]].sound shouldn't block startup in that mode.
+        // broken [sip].test_sound shouldn't block startup in that mode.
         var toml = NostrEnabledToml.Replace(
-            "label = \"main\"",
-            "label = \"main\"\nsound = \"does-not-exist.opus\"");
+            "password = \"pass\"",
+            "password = \"pass\"\ntest_sound = \"does-not-exist.opus\"");
         var path = WriteTempConfig(toml);
         try
         {
             var config = ConfigLoader.Load(path);
-            Assert.Equal("does-not-exist.opus", config.Lines[0].Sound);
+            Assert.Equal("does-not-exist.opus", config.Sip.TestSound);
         }
         finally
         {
@@ -1170,10 +1162,6 @@ public class ConfigLoaderTests
             provider_host = "sip.example.com"
             username = "user"
             password = "pass"
-
-            [[lines]]
-            uri = "sip:+15551234@sip.example.com"
-            label = "main"
             """;
         var path = WriteTempConfig(toml);
         try
@@ -1208,7 +1196,7 @@ public class ConfigLoaderTests
     [Fact]
     public void Load_MinimalConfigWithNostrDisabled_Succeeds()
     {
-        // Unlike [sip]/[[lines]], NostrConfig's bridge_nsec/target_npub/
+        // Unlike [sip], NostrConfig's bridge_nsec/target_npub/
         // relays are deliberately NOT [TomlRequired] - they're only needed
         // when [nostr].enabled, so a config that disables Nostr shouldn't
         // have to provide even a placeholder for any of them. This is the
@@ -1219,10 +1207,6 @@ public class ConfigLoaderTests
             provider_host = "sip.example.com"
             username = "user"
             password = "pass"
-
-            [[lines]]
-            uri = "sip:+15551234@sip.example.com"
-            label = "main"
 
             [nostr]
             enabled = false
