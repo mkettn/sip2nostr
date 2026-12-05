@@ -2,6 +2,7 @@ using System.Text;
 using Nostr.Sdk;
 using Serilog.Events;
 using Tomlyn;
+using Sip2Nostr.CallerList;
 using Sip2Nostr.Dns;
 using Sip2Nostr.Shared;
 
@@ -239,6 +240,63 @@ public static class ConfigLoader
         if (config.Nostr.Enabled && config.Voicemail.Enabled)
         {
             ValidateGreetingSoundFile(config);
+        }
+
+        if (config.HoldActive)
+        {
+            ValidateHold(config);
+        }
+    }
+
+    // [hold] is only read by HoldSink, wired in only when both [nostr] and
+    // [hold] are enabled (see Program.cs) - gated like the checks above.
+    private static void ValidateHold(AppConfig config)
+    {
+        var hold = config.Hold;
+
+        if (!hold.Unlisted && hold.Numbers.Count == 0)
+        {
+            throw new ConfigurationException(
+                "[hold] would never hold a call: set [hold].unlisted = true or list at least one number in [hold].numbers.");
+        }
+
+        foreach (var number in hold.Numbers)
+        {
+            if (PhoneNumberNormalizer.Normalize(number).Length == 0)
+            {
+                throw new ConfigurationException($"[hold].numbers entry \"{number}\" contains no digits.");
+            }
+        }
+
+        if (hold.DelaySeconds is int delaySeconds && (delaySeconds <= 0 || delaySeconds > HoldConfig.MaxDelaySeconds))
+        {
+            throw new ConfigurationException(
+                $"[hold].delay_seconds must be between 1 and {HoldConfig.MaxDelaySeconds}, got {delaySeconds}.");
+        }
+
+        if (string.IsNullOrWhiteSpace(hold.Sound))
+        {
+            if (hold.DelaySeconds is null)
+            {
+                throw new ConfigurationException("[hold] needs a delay: set [hold].delay_seconds, [hold].sound, or both.");
+            }
+
+            return;
+        }
+
+        var (resolvedPath, failureReason) = SoundFileResolver.TryResolve(hold.Sound, config.ConfigDirectory);
+        if (failureReason is not null)
+        {
+            throw new ConfigurationException($"[hold].sound \"{hold.Sound}\": {failureReason}");
+        }
+
+        // Without delay_seconds the sound's own length is the delay, so it
+        // gets the same ceiling delay_seconds does.
+        if (hold.DelaySeconds is null && !HoldDelay.IsWithinLimit(HoldDelay.OfSoundFile(resolvedPath!)))
+        {
+            throw new ConfigurationException(
+                $"[hold].sound \"{hold.Sound}\" is empty or longer than {HoldConfig.MaxDelaySeconds}s; " +
+                "shorten it, or set [hold].delay_seconds to cut it off.");
         }
     }
 

@@ -73,6 +73,10 @@ whitelist = []
 - A non-empty whitelist switches to deny-by-default: only whitelisted
   numbers get through (a blacklist match still overrides).
 
+With `[hold]` enabled and `unlisted = true`, a non-empty whitelist no
+longer rejects non-whitelisted numbers: they are held before ringing
+instead (see `docs/hold.md`). A blacklist match still rejects.
+
 ## Blind spots
 
 - No CardDAV/Google Contacts provider yet — config is the only source.

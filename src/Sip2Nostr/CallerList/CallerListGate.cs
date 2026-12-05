@@ -6,6 +6,13 @@ namespace Sip2Nostr.CallerList;
 // ICallerListProvider, so wiring up an additional source later (CardDAV,
 // Google contacts) is purely a SipCallSource construction-site change. Any
 // provider denying blocks the call; otherwise it's allowed by default.
+public enum CallerStanding
+{
+    Denied,
+    Allowed,
+    Unlisted,
+}
+
 public sealed class CallerListGate
 {
     private readonly List<ICallerListProvider> _providers;
@@ -17,8 +24,14 @@ public sealed class CallerListGate
         _logger = logger;
     }
 
-    public async Task<bool> IsAllowedAsync(string normalizedNumber, CancellationToken ct)
+    public async Task<bool> IsAllowedAsync(string normalizedNumber, CancellationToken ct) =>
+        await ClassifyAsync(normalizedNumber, ct) != CallerStanding.Denied;
+
+    // Allowed means a provider positively allowed it (a whitelist match);
+    // Unlisted means every provider had no opinion.
+    public async Task<CallerStanding> ClassifyAsync(string normalizedNumber, CancellationToken ct)
     {
+        var allowed = false;
         foreach (var provider in _providers)
         {
             var decision = await provider.EvaluateAsync(normalizedNumber, ct);
@@ -30,10 +43,12 @@ public sealed class CallerListGate
 
             if (decision == CallerListDecision.Deny)
             {
-                return false;
+                return CallerStanding.Denied;
             }
+
+            allowed |= decision == CallerListDecision.Allow;
         }
 
-        return true;
+        return allowed ? CallerStanding.Allowed : CallerStanding.Unlisted;
     }
 }

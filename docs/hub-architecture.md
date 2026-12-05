@@ -16,7 +16,7 @@ can reuse the same sinks without reimplementing that logic.
       │
       ▼
  ICallSink, ICallSink, ...   each gets a turn until one returns true
-   (NosCallSink, VoicemailSink, LocalTestAudioSink)
+   (HoldSink, NosCallSink, VoicemailSink, LocalTestAudioSink)
 ```
 
 - **`ICallSource`** (`Hub/ICallSource.cs`) is anything that can produce a
@@ -68,7 +68,8 @@ can reuse the same sinks without reimplementing that logic.
 
 `Program.cs` builds the sink chain from config, once, at startup:
 
-- `[nostr].enabled = true` → `NosCallSink`, then (if `[voicemail].enabled`)
+- `[nostr].enabled = true` → `HoldSink` first if `[hold].enabled` (see
+  `docs/hold.md`), then `NosCallSink`, then (if `[voicemail].enabled`)
   `VoicemailSink`. `NosCallSink` only applies a ring timeout when
   voicemail is enabled - otherwise it rings until the caller hangs up - so
   it takes that as a plain `int?` rather than a `VoicemailConfig`
@@ -92,6 +93,9 @@ open. The `200 OK` goes out only when a sink calls `Call.AnswerAsync`,
 which is the point at which something is genuinely ready to take the
 call:
 
+- `HoldSink` answers a call it holds, before `NosCallSink` has rung
+  anything, so it can play the hold sound. It then declines, and the
+  later sinks see a call that is already answered.
 - `NosCallSink` answers when a real WebRTC answer comes back over Nostr -
   not when it sends the offer. A call it declines on ring timeout was
   therefore never answered, and `VoicemailSink` inherits a call that's

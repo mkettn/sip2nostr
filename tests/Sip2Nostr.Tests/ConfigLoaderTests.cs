@@ -1281,6 +1281,97 @@ public class ConfigLoaderTests
         }
     }
 
+    private static string LoadHold(string holdBody, string prefix = "")
+    {
+        var path = WriteTempConfig($"{NostrEnabledToml}\n\n{prefix}[hold]\nenabled = true\n{holdBody}\n");
+        try
+        {
+            ConfigLoader.Load(path);
+            return string.Empty;
+        }
+        catch (ConfigurationException exception)
+        {
+            return exception.Message;
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Load_HoldWithFixedDelayAndNoSound_Succeeds() =>
+        Assert.Equal(string.Empty, LoadHold("delay_seconds = 10"));
+
+    [Fact]
+    public void Load_HoldWithNoDelayAndNoSound_Throws() =>
+        Assert.Contains("needs a delay", LoadHold(""));
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    [InlineData(121)]
+    public void Load_HoldDelayOutOfRange_Throws(int seconds) =>
+        Assert.Contains("delay_seconds", LoadHold($"delay_seconds = {seconds}"));
+
+    [Fact]
+    public void Load_HoldThatNeverHolds_Throws() =>
+        Assert.Contains("never hold", LoadHold("delay_seconds = 5\nunlisted = false"));
+
+    [Fact]
+    public void Load_HoldNumberWithoutDigits_Throws() =>
+        Assert.Contains("numbers", LoadHold("delay_seconds = 5\nnumbers = [\"abc\"]"));
+
+    [Fact]
+    public void Load_HoldMissingSound_Throws() =>
+        Assert.Contains("[hold].sound", LoadHold("sound = \"does-not-exist.opus\""));
+
+    [Fact]
+    public void Load_HoldSoundLengthIsTheDelay()
+    {
+        // 8 kHz 16-bit mono: 16000 bytes per second.
+        var soundPath = Path.Combine(Path.GetTempPath(), $"sip2nostr-test-{Guid.NewGuid():N}.pcm");
+        File.WriteAllBytes(soundPath, new byte[16000 * 3]);
+        try
+        {
+            Assert.Equal(string.Empty, LoadHold($"sound = \"{EscapeTomlString(soundPath)}\""));
+        }
+        finally
+        {
+            File.Delete(soundPath);
+        }
+    }
+
+    [Fact]
+    public void Load_HoldSoundLongerThanTheLimitWithoutDelay_Throws()
+    {
+        var soundPath = Path.Combine(Path.GetTempPath(), $"sip2nostr-test-{Guid.NewGuid():N}.pcm");
+        File.WriteAllBytes(soundPath, new byte[16000 * 121]);
+        try
+        {
+            Assert.Contains("longer than", LoadHold($"sound = \"{EscapeTomlString(soundPath)}\""));
+            Assert.Equal(string.Empty, LoadHold($"sound = \"{EscapeTomlString(soundPath)}\"\ndelay_seconds = 30"));
+        }
+        finally
+        {
+            File.Delete(soundPath);
+        }
+    }
+
+    [Fact]
+    public void Load_BrokenHoldIgnoredWhenHoldDisabled_Succeeds()
+    {
+        var path = WriteTempConfig($"{NostrEnabledToml}\n\n[hold]\ndelay_seconds = 9999\n");
+        try
+        {
+            Assert.Equal(9999, ConfigLoader.Load(path).Hold.DelaySeconds);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static string WriteTempConfig(string toml)
     {
         var path = Path.Combine(Path.GetTempPath(), $"sip2nostr-test-{Guid.NewGuid():N}.toml");

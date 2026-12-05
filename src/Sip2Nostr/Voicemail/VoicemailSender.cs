@@ -48,7 +48,7 @@ public sealed class VoicemailSender : IAsyncDisposable
         }
         else
         {
-            _logger.Information("Queued missed-call notice for call {CallId} for delivery.", job.CallId);
+            _logger.Information("Queued notice for call {CallId} for delivery.", job.CallId);
         }
 
         _queue.Writer.TryWrite(job);
@@ -178,6 +178,7 @@ public sealed class VoicemailSender : IAsyncDisposable
             var (content, tags, description, kind) = job switch
             {
                 MissedCallNoticeJob notice => BuildMissedCallNoticeContent(notice),
+                HoldNoticeJob hold => BuildHoldNoticeContent(hold),
                 VoicemailAudioJob audio => await _deliveryBackend.BuildContentAsync(audio, ct),
                 _ => throw new NotSupportedException($"Unknown send job type {job.GetType()}."),
             };
@@ -252,6 +253,13 @@ public sealed class VoicemailSender : IAsyncDisposable
         var content = $"📞 Missed call from {notice.CallerNumber} - not answered.";
         var tags = new List<Tag> { Tag.Parse(["alt", "sip2nostr missed call"]) };
         return (content, tags, "missed-call notice", VoicemailContentKind.PrivateMessage);
+    }
+
+    private static (string Content, List<Tag> Tags, string Description, VoicemailContentKind Kind) BuildHoldNoticeContent(HoldNoticeJob hold)
+    {
+        var content = $"📞 Call from {hold.CallerNumber} is on hold - ringing you in about {hold.DelaySeconds}s.";
+        var tags = new List<Tag> { Tag.Parse(["alt", "sip2nostr call on hold"]) };
+        return (content, tags, "call-hold notice", VoicemailContentKind.PrivateMessage);
     }
 
     public async ValueTask DisposeAsync()
