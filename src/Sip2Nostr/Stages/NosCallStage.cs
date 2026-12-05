@@ -16,7 +16,7 @@ public sealed class NosCallStage(
     public async Task<StageResult> RunAsync(Call call, CancellationToken ct)
     {
         // Matched to the SIP leg's codec, not a fixed choice: RTP frames
-        // are relayed unchanged between the two legs (see RtpAudioFrame),
+        // are relayed unchanged between the two legs (see docs/pipeline.md),
         // so both sides must agree on the payload-type/codec mapping.
         var rtcConfig = new RTCConfiguration { iceServers = BuildIceServers() };
         var pc = new RTCPeerConnection(rtcConfig, 0, null, false);

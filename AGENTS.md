@@ -38,8 +38,7 @@ See `docs/pipeline.md` for the full design.
 - `ICallAudio`'s exchange format is RTP, not PCM. Raw RTP frames are
   relayed between the SIP leg and the stages; decoding/re-encoding is a
   stage's own concern, never the pipeline's.
-- A `Call` handed to a stage is still ringing, not yet answered
-  (`src/Sip2Nostr/Pipeline/Call.cs`). A stage decides whether and when to call
+- A `Call` handed to a stage is still ringing, not yet answered. A stage decides whether and when to call
   `AnswerAsync` - that decision belongs to the stage, not the pipeline or
   source - and no audio flows until it does. See `docs/pipeline.md`'s
   "Who answers, and when" for what each existing stage does with that.

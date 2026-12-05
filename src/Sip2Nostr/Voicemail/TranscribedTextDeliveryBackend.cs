@@ -28,8 +28,13 @@ public sealed class TranscribedTextDeliveryBackend(
     IVoicemailDeliveryBackend? audioFallback,
     ILogger logger) : IVoicemailDeliveryBackend
 {
-    // The rumor's JSON has ~40,960 bytes of padded-length budget after
-    // NIP-44's own plaintext cap and the seal layer's overhead. A transcript
+    // NIP-44 caps plaintext at 65,535 bytes, and the seal is the gift wrap's
+    // plaintext. The seal carries the rumor as a NIP-44 payload: the rumor
+    // JSON padded up to a calc_padded_len bucket, plus 67 bytes (version,
+    // nonce, length prefix, MAC), base64-encoded. The 40,960 bucket gives
+    // 41,027 bytes -> 54,704 base64 chars, which fits with the seal's own
+    // JSON; the next bucket, 49,152, gives 49,219 -> 65,628 chars, already
+    // over the cap. So the rumor JSON must stay <= 40,960 bytes. A transcript
     // isn't base64-embedded, so this is a direct UTF-8 byte budget for the
     // transcript text itself, after rumor JSON overhead.
     //

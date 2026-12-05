@@ -290,7 +290,8 @@ itself failing to reach that one relay.
   on — hence it being configurable.
 - **`[nostr].bridge_nsec`/`target_npub`/`relays` (and `[voicemail].dm_relays`)
   are only checked when `[nostr].enabled`** - none of them are read
-  otherwise (`NosCallStage`/`VoicemailSender` aren't constructed, and
+  otherwise (`NosCallStage` isn't constructed, `VoicemailSender` is never
+  handed a job, and
   `Program.cs` skips logging the bridge's npub too - see there), so
   validating them would only block the documented
   `[nostr].enabled = false` local SIP-test path

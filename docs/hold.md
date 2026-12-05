@@ -34,8 +34,8 @@ The hold DM is a heads-up on top of voicemail's one DM per missed call
 (`docs/voicemail.md`). If the sound can't be played or the call can't be
 answered, it goes straight to the Nostr ring: a call that can't be
 answered gives `NosCallStage`'s own `AnswerAsync` the same outcome, which
-ends the call properly, and a call already answered must not be ended here
-- the pipeline would hang it up without ever ringing you.
+ends the call properly, and a call already answered must not be ended here,
+because the pipeline would hang it up without ever ringing you.
 
 The stage classifies callers with its own `CallerListGate` that never
 rejects and logs nothing: `SipCallSource`'s gate has already rejected
