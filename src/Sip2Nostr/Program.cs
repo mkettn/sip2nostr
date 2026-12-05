@@ -230,7 +230,7 @@ try
             var holdGate = new CallerListGate(
                 [new ConfigCallerListProvider(config.CallerList, denyUnlisted: false, Log.Logger.ForContext<ConfigCallerListProvider>())],
                 Log.Logger.ForContext<CallerListGate>());
-            sinks.Add(new HoldSink(config.Hold, holdGate, voicemailSender, config.ConfigDirectory, Log.Logger.ForContext<HoldSink>()));
+            sinks.Add(new HoldSink(config.Hold, holdGate, voicemailSender.Enqueue, config.ConfigDirectory, Log.Logger.ForContext<HoldSink>()));
         }
 
         sinks.Add(new NosCallSink(

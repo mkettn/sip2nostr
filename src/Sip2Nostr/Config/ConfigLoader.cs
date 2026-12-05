@@ -268,6 +268,20 @@ public static class ConfigLoader
             }
         }
 
+        // SipCallSource rejects a non-whitelisted number before any sink
+        // sees it, so HoldSink could never hold this one.
+        if (!hold.Unlisted && config.CallerList.Whitelist.Count > 0)
+        {
+            var whitelist = config.CallerList.Whitelist.Select(PhoneNumberNormalizer.Normalize).ToHashSet();
+            var rejected = hold.Numbers.FirstOrDefault(number => !whitelist.Contains(PhoneNumberNormalizer.Normalize(number)));
+            if (rejected is not null)
+            {
+                throw new ConfigurationException(
+                    $"[hold].numbers entry \"{rejected}\" is not on [callerlist].whitelist, so it would be rejected " +
+                    "before it could be held. Whitelist it, or set [hold].unlisted = true.");
+            }
+        }
+
         if (hold.DelaySeconds is int delaySeconds && (delaySeconds <= 0 || delaySeconds > HoldConfig.MaxDelaySeconds))
         {
             throw new ConfigurationException(

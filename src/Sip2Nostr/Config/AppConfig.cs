@@ -61,6 +61,11 @@ public sealed class AppConfig
     // [hold] is inert with [nostr].enabled = false.
     [property: TomlIgnore]
     public bool HoldActive => Nostr.Enabled && Hold.Enabled;
+
+    // A non-empty whitelist rejects everyone else unless those callers are
+    // held instead.
+    [property: TomlIgnore]
+    public bool DenyUnlistedCallers => !(HoldActive && Hold.Unlisted);
 }
 
 public sealed class SipConfig

@@ -12,6 +12,9 @@ In order:
 
 1. A blacklisted number is rejected as usual and never held.
 2. A number in `[hold].numbers` is always held, even if it is whitelisted.
+   With `unlisted = false` and a non-empty whitelist, every entry must also
+   be on the whitelist, since a number the whitelist rejects never reaches
+   the hold; startup fails otherwise.
 3. With `[hold].unlisted = true` (the default), a number on neither list is
    held.
 
@@ -38,8 +41,15 @@ only `[hold].numbers` and keep the whitelist's deny-by-default.
 5. Decline, so `NosCallSink` rings you. The caller hears silence from here
    until you answer, and `[voicemail]` takes over as usual if you don't.
 
-If the caller hangs up during the hold, the hold ends, nothing rings, and
-a missed-call notice goes out instead.
+The hold DM is a heads-up in addition to, not a replacement for, the one
+DM per missed call that voicemail sends (`docs/voicemail.md`): a caller who
+hangs up during the hold, or a call you don't answer, produces a missed-call
+notice (or voicemail) after it. If the hold sound can't be played, the call
+skips straight to the Nostr ring.
+
+If nothing takes the call after the Nostr ring (signaling fails, or it
+times out with `[voicemail]` off), the held caller stays answered and
+silent until they hang up.
 
 ## The delay
 

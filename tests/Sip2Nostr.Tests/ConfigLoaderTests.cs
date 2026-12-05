@@ -1323,6 +1323,14 @@ public class ConfigLoaderTests
         Assert.Contains("numbers", LoadHold("delay_seconds = 5\nnumbers = [\"abc\"]"));
 
     [Fact]
+    public void Load_HoldNumberThatTheWhitelistWouldRejectWithUnlistedOff_Throws()
+    {
+        var prefix = "[callerlist]\nwhitelist = [\"+492000\"]\n\n";
+        Assert.Contains("would be rejected", LoadHold("delay_seconds = 5\nunlisted = false\nnumbers = [\"+493000\"]", prefix));
+        Assert.Equal(string.Empty, LoadHold("delay_seconds = 5\nunlisted = false\nnumbers = [\"00492000\"]", prefix));
+    }
+
+    [Fact]
     public void Load_HoldMissingSound_Throws() =>
         Assert.Contains("[hold].sound", LoadHold("sound = \"does-not-exist.opus\""));
 
