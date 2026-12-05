@@ -174,8 +174,8 @@ Sending a hangup is only as reliable as the time it's given to run.
 `SipCallSource.HandleIncomingCall` discards the task for each inbound call
 (`_ = HandleIncomingCallSafeAsync(...)`) — necessarily, since a SIP event
 handler has to return promptly — and nothing downstream re-joins it:
-`AcceptAndRouteCallAsync` awaits `OnIncomingCall`'s handlers properly,
-which is `CallHub.HandleAsync`, which awaits each sink in turn. So the
+`AcceptAndRouteCallAsync` awaits the call handler properly, which is
+`CallHub.HandleAsync`, which awaits each sink in turn. So the
 whole call, from ringing through whichever sink handles it through this
 sink's own shutdown-path hangup, hangs off that one discarded task -
 `Program.cs`'s `cts.Cancel()` tells it to stop via the shared
@@ -183,8 +183,8 @@ sink's own shutdown-path hangup, hangs off that one discarded task -
 `voicemailSender` and flushing the log, whether or not that task has
 actually finished.
 
-`CallHub.DrainAsync(TimeSpan grace)` closes that gap: `Attach` now tracks
-every `HandleAsync` task it starts in a `ConcurrentDictionary`, and
+`CallHub.DrainAsync(TimeSpan grace)` closes that gap: `HandleAsync` keeps
+the task of the current call (there's only ever one at a time), and
 `Program.cs` calls `DrainAsync` right after its own shutdown `Task.Delay`
 returns - before `source`/`voicemailSender` are disposed, before the log
 is flushed - so an in-flight call gets up to `grace` (5s) to finish

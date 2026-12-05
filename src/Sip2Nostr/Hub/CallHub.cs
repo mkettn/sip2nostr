@@ -1,64 +1,31 @@
-using System.Collections.Concurrent;
 using Serilog;
 
 namespace Sip2Nostr.Hub;
 
-// Routes every call from every attached source through the same ordered
-// sink chain - see docs/hub-architecture.md for the design.
+// Routes each call through the ordered sink chain - see
+// docs/hub-architecture.md for the design.
 public sealed class CallHub(IReadOnlyList<ICallSink> sinks, ILogger logger)
 {
-    // Every in-flight HandleAsync task, so shutdown can wait for calls
-    // already being wound down (see DrainAsync) instead of abandoning
-    // them mid-flight the instant the caller's own CancellationToken is
-    // cancelled - see docs/propagating-to-nostr.md's "cancellation
-    // without a join" note.
-    private readonly ConcurrentDictionary<Task, byte> _pending = new();
+    // The source carries one call at a time (see ICallSource), so the
+    // latest call is the only one DrainAsync can have to wait for.
+    private Task _current = Task.CompletedTask;
 
-    public void Attach(ICallSource source, CancellationToken ct)
-    {
-        source.OnIncomingCall += call => TrackedHandleAsync(call, ct);
-    }
+    public Task HandleAsync(Call call, CancellationToken ct) => _current = RouteAsync(call, ct);
 
-    // Waits, up to grace, for calls already in flight to finish their own
-    // wind-down (a last hangup published over Nostr, a recording flushed
-    // to disk) rather than exiting out from under them - see
-    // docs/propagating-to-nostr.md. A no-op once every call has already
-    // finished, which is the common case for a shutdown that isn't racing
-    // an active call.
+    // Gives a call that's mid-hangup or mid-recording at shutdown up to
+    // grace to finish - see docs/propagating-to-nostr.md.
     public async Task DrainAsync(TimeSpan grace)
     {
-        var pending = _pending.Keys.ToArray();
-        if (pending.Length == 0)
+        if (_current.IsCompleted)
         {
             return;
         }
 
-        logger.Information(
-            "Waiting up to {GraceSeconds}s for {PendingCount} in-flight call(s) to finish shutting down.",
-            grace.TotalSeconds,
-            pending.Length);
-        await Task.WhenAny(Task.WhenAll(pending), Task.Delay(grace));
+        logger.Information("Waiting up to {GraceSeconds}s for the current call to finish shutting down.", grace.TotalSeconds);
+        await Task.WhenAny(_current, Task.Delay(grace));
     }
 
-    // Returns the same Task HandleAsync produces - callers up the chain
-    // (SipCallSource) still await it exactly as before - while also
-    // registering it so DrainAsync can join it later. Removed from
-    // _pending via a continuation rather than a try/finally around the
-    // await, so registering costs nothing on the hot path and this stays
-    // a thin wrapper rather than a second copy of HandleAsync's body.
-    private Task TrackedHandleAsync(Call call, CancellationToken ct)
-    {
-        var task = HandleAsync(call, ct);
-        _pending[task] = 0;
-        _ = task.ContinueWith(
-            t => _pending.TryRemove(t, out _),
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
-        return task;
-    }
-
-    private async Task HandleAsync(Call call, CancellationToken ct)
+    private async Task RouteAsync(Call call, CancellationToken ct)
     {
         try
         {

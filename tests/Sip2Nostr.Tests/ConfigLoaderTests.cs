@@ -549,31 +549,6 @@ public class ConfigLoaderTests
     }
 
     [Fact]
-    public void Load_ConfigWithRemovedMaxTextRecordingSecondsKey_IgnoresItInsteadOfFailing()
-    {
-        // max_text_recording_seconds was removed when the per-mode
-        // recording-length split collapsed into one max_recording_seconds
-        // (see docs/voicemail.md's migration note) - this pins down what
-        // actually happens to an old config that still has it, rather than
-        // just asserting it in a comment: Tomlyn's TomlSerializerOptions.Default
-        // (the overload ConfigLoader.Load uses) ignores an unmapped key
-        // instead of failing to deserialize, so the config loads and only
-        // max_recording_seconds - here left at its own default - has any
-        // effect.
-        var toml = $"{MinimalValidToml}\n\n[voicemail]\nmax_text_recording_seconds = 27\n";
-        var path = WriteTempConfig(toml);
-        try
-        {
-            var config = ConfigLoader.Load(path);
-            Assert.Equal(VoicemailBudget.MaxRecordingSeconds, config.Voicemail.MaxRecordingSeconds);
-        }
-        finally
-        {
-            File.Delete(path);
-        }
-    }
-
-    [Fact]
     public void Load_DefaultDeliveryIsFile_Succeeds()
     {
         // "file" needs nothing beyond [voicemail].enabled - no

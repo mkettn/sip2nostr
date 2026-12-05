@@ -71,11 +71,9 @@ public class CallHubTests
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var call = new FakeCall();
-        var source = new FakeSource();
         var hub = new CallHub([new GatedSink(gate.Task)], new LoggerConfiguration().CreateLogger());
-        hub.Attach(source, CancellationToken.None);
 
-        var routing = source.RaiseIncomingCallAsync(call.Call);
+        var routing = hub.HandleAsync(call.Call, CancellationToken.None);
         var drain = hub.DrainAsync(TimeSpan.FromSeconds(5));
 
         Assert.False(drain.IsCompleted);
@@ -89,11 +87,9 @@ public class CallHubTests
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var call = new FakeCall();
-        var source = new FakeSource();
         var hub = new CallHub([new GatedSink(gate.Task)], new LoggerConfiguration().CreateLogger());
-        hub.Attach(source, CancellationToken.None);
 
-        var routing = source.RaiseIncomingCallAsync(call.Call);
+        var routing = hub.HandleAsync(call.Call, CancellationToken.None);
         await hub.DrainAsync(TimeSpan.FromMilliseconds(20));
 
         // DrainAsync gave up on its own grace period; the call underneath
@@ -103,22 +99,8 @@ public class CallHubTests
         await routing;
     }
 
-    private static Task RouteAsync(FakeCall call, params ICallSink[] sinks)
-    {
-        var source = new FakeSource();
-        var hub = new CallHub(sinks, new LoggerConfiguration().CreateLogger());
-        hub.Attach(source, CancellationToken.None);
-        return source.RaiseIncomingCallAsync(call.Call);
-    }
-
-    private sealed class FakeSource : ICallSource
-    {
-        public event Func<Call, Task>? OnIncomingCall;
-
-        public Task StartAsync(CancellationToken ct) => Task.CompletedTask;
-
-        public Task RaiseIncomingCallAsync(Call call) => OnIncomingCall!.Invoke(call);
-    }
+    private static Task RouteAsync(FakeCall call, params ICallSink[] sinks) =>
+        new CallHub(sinks, new LoggerConfiguration().CreateLogger()).HandleAsync(call.Call, CancellationToken.None);
 
     private sealed class FakeSink(bool handles) : ICallSink
     {

@@ -14,8 +14,8 @@ concerns. `SipCallSource` (an `ICallSource`) registers once for the whole
 SIP trunk (`[sip]` in `config.toml`), keeps a single `SIPUserAgent`
 listening for inbound `INVITE` requests on UDP port 5060, and treats
 every `INVITE` it receives as a call on its one line, one call at a time.
-It raises `OnIncomingCall` with a transport-agnostic `Call` while
-the caller is still ringing, and `CallHub` routes that through the
+It hands `CallHub` a transport-agnostic `Call` while the caller is still
+ringing, and `CallHub` routes that through the
 configured `ICallSink` chain (`NosCallSink`, `VoicemailSink`,
 `LocalTestAudioSink`). The `200 OK` goes out only when a sink calls
 `Call.AnswerAsync` — see "Who answers, and when" in
@@ -29,7 +29,7 @@ something is actually ready to take the call.
       ▼
  SipCallSource               — registration, SIP transport, DNS/URI resolution,
       │                         accepting the SIP leg, answering it on request
-      │  OnIncomingCall(Call)  — ringing, not yet answered
+      │  Call                  — ringing, not yet answered
       ▼
  CallHub                     — routes the Call through the sink chain
       │

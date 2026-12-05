@@ -10,7 +10,7 @@ can reuse the same sinks without reimplementing that logic.
 
 ```
  ICallSource            produces ringing Calls (SipCallSource today)
-      │  OnIncomingCall(Call)
+      │  onIncomingCall(Call), one call at a time
       ▼
  CallHub                routes every Call through the same sink chain
       │
@@ -22,11 +22,13 @@ can reuse the same sinks without reimplementing that logic.
 - **`ICallSource`** (`Hub/ICallSource.cs`) is anything that can produce a
   ringing `Call` - today, `Sip/SipCallSource.cs`, which owns SIP
   registration, transport, and answering the INVITE once a sink asks it
-  to. A future source (a modem's ALSA/D-Bus line, say) implements the same
-  interface and needs no changes anywhere else.
+  to. A source carries one call at a time: it hands a call to the
+  handler given to `StartAsync` and treats the line as busy until the
+  returned task completes. A future source (a modem's ALSA/D-Bus line,
+  say) implements the same interface and needs no changes anywhere else.
 - **`Call`** (`Hub/Call.cs`) is the source-agnostic handle a sink works
-  with: a call-id, the caller's number, an `ICallAudio`, a way to answer, a way to hang up, and a task that
-  completes when the call ends. A `Call` arrives *ringing*: nothing is
+  with: a call-id, the caller's number, an `ICallAudio`, a way to answer,
+  a way to hang up, and a task that completes when the call ends. A `Call` arrives *ringing*: nothing is
   answered until a sink calls `AnswerAsync`, so a sink has to answer
   before it can bridge or record anything - see "Who answers, and when"
   below.
@@ -55,7 +57,7 @@ can reuse the same sinks without reimplementing that logic.
   `NosCallSink`'s ring timeout elapsed) and the next configured sink gets
   a turn - a sink that declines leaves the call unanswered, so the next
   one is handed a call that's still ringing.
-- **`CallHub`** (`Hub/CallHub.cs`) ties a set of sources to one ordered
+- **`CallHub`** (`Hub/CallHub.cs`) runs each call through one ordered
   sink chain. It never answers a call itself. If no sink handles a call,
   it's left ringing until the caller hangs up - which is also what happens
   with `[nostr].enabled = false` or `[voicemail].enabled = false` with
@@ -160,7 +162,7 @@ Concretely, that's why:
   (call-id, caller info, `ICallAudio`, answer, hangup, hangup-signal) doesn't
   assume a direction. An outbound call still needs the exact same shape:
   something to bridge audio through and a way to tear it down.
-- `ICallSource.OnIncomingCall` is deliberately not the interface's only
+- `ICallSource.StartAsync` is deliberately not the interface's only
   possible member. A source that can also originate calls would get a
   second, additive method (e.g. `DialAsync(string number, CancellationToken
   ct) -> Task<Call>`) - a source that only ever receives, like

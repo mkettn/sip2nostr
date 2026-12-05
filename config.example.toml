@@ -100,9 +100,7 @@ ring_timeout_seconds = 20
 # available RAM comfortably allows (only one call, so at most one
 # recording, is in progress at a time). ConfigLoader rejects
 # anything above 3600 (1 hour) at startup, so this can't itself become
-# unbounded. See docs/voicemail.md. Replaces the old, now-removed
-# max_text_recording_seconds - if your config still has that key, delete
-# it and use this one as the ceiling for every delivery mode instead.
+# unbounded. See docs/voicemail.md.
 max_recording_seconds = 600
 # Passed to Concentus when encoding a recording. Only takes effect if
 # the writer's input and output sample rates ever differ -
