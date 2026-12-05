@@ -1,10 +1,9 @@
 # Configuring Sound Files
 
-This covers `[[lines]].sound` (looped test audio, `LocalTestAudioSink`)
+This covers `[[lines]].sound` (looped test audio, `LocalTestAudioSink`),
 `[voicemail].greeting_sound` (the voicemail greeting, `VoicemailSink`) and
 `[hold].sound` (the call hold sound, `HoldSink`) - all configured sound
-files, resolved the same way by
-`Shared/SoundFileResolver.cs`. sip2nostr has no external-process
+files, resolved the same way by `Shared/SoundFileResolver.cs`. sip2nostr has no external-process
 dependency (see issue #17): there's no `ffmpeg` or any other converter
 running in the background, so a configured sound file has to already be
 in one of the formats sip2nostr can read itself.
