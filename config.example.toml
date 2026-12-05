@@ -85,6 +85,17 @@ connection_loss_grace_seconds = 15  # how long a bridged call's WebRTC connectio
 blacklist = []
 whitelist = []
 
+[hold]
+# Callers on neither [callerlist] list are answered and kept on the line
+# while target_npub is notified, then your phone rings. With a non-empty
+# whitelist they are held, not rejected. Needs [nostr]. See docs/hold.md.
+enabled = false
+# Played during the hold (formats: docs/sound-files.md).
+# sound = "sounds/hold.opus"
+# Hold time, 1-120s. Unset: exactly as long as `sound` plays once. Set:
+# `sound` loops or is cut off.
+# delay_seconds = 20
+
 [voicemail]
 # Answering-machine fallback for when [nostr] is enabled but target_npub
 # never answers the call. Opt-in - disabled unless set to true. See

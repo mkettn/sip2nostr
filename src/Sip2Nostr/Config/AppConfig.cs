@@ -53,6 +53,14 @@ public sealed class AppConfig
 
     [property: TomlPropertyName("voicemail")]
     public VoicemailConfig Voicemail { get; init; } = new();
+
+    [property: TomlPropertyName("hold")]
+    public HoldConfig Hold { get; init; } = new();
+
+    // HoldSink only exists in the Nostr sink chain (see Program.cs), so
+    // [hold] is inert with [nostr].enabled = false.
+    [property: TomlIgnore]
+    public bool HoldActive => Nostr.Enabled && Hold.Enabled;
 }
 
 public sealed class SipConfig
@@ -212,6 +220,28 @@ public sealed class CallerListConfig
 
     [property: TomlPropertyName("whitelist")]
     public List<string> Whitelist { get; init; } = [];
+}
+
+// Holds callers on neither [callerlist] list before NosCallSink rings the
+// callee - see docs/hold.md. Opt-in (disabled by default).
+public sealed class HoldConfig
+{
+    public const int MaxDelaySeconds = 120;
+
+    // Resolved sounds are raw 8 kHz 16-bit PCM: 16000 bytes per second.
+    public static TimeSpan SoundLength(string resolvedPcmPath) =>
+        TimeSpan.FromSeconds(File.Exists(resolvedPcmPath) ? new FileInfo(resolvedPcmPath).Length / 16000.0 : 0);
+
+    [property: TomlPropertyName("enabled")]
+    public bool Enabled { get; init; } = false;
+
+    [property: TomlPropertyName("sound")]
+    public string? Sound { get; init; }
+
+    // Unset: the hold lasts as long as `sound` plays once. Set: it lasts
+    // exactly this long, looping `sound` (or silence without one).
+    [property: TomlPropertyName("delay_seconds")]
+    public int? DelaySeconds { get; init; }
 }
 
 // Answering-machine fallback for when [nostr] is enabled but the callee

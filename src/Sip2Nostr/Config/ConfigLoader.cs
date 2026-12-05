@@ -240,6 +240,47 @@ public static class ConfigLoader
         {
             ValidateGreetingSoundFile(config);
         }
+
+        if (config.HoldActive)
+        {
+            ValidateHold(config);
+        }
+    }
+
+    // Gated on HoldActive like the checks above: HoldSink is only wired in then.
+    private static void ValidateHold(AppConfig config)
+    {
+        var hold = config.Hold;
+        if (hold.DelaySeconds is int seconds && (seconds <= 0 || seconds > HoldConfig.MaxDelaySeconds))
+        {
+            throw new ConfigurationException(
+                $"[hold].delay_seconds must be between 1 and {HoldConfig.MaxDelaySeconds}, got {seconds}.");
+        }
+
+        if (string.IsNullOrWhiteSpace(hold.Sound))
+        {
+            if (hold.DelaySeconds is null)
+            {
+                throw new ConfigurationException("[hold] needs a delay: set [hold].delay_seconds, [hold].sound, or both.");
+            }
+
+            return;
+        }
+
+        var (resolvedPath, failureReason) = SoundFileResolver.TryResolve(hold.Sound, config.ConfigDirectory);
+        if (failureReason is not null)
+        {
+            throw new ConfigurationException($"[hold].sound \"{hold.Sound}\": {failureReason}");
+        }
+
+        // Without delay_seconds the sound's length is the delay.
+        var length = HoldConfig.SoundLength(resolvedPath!).TotalSeconds;
+        if (length <= 0 || (hold.DelaySeconds is null && length > HoldConfig.MaxDelaySeconds))
+        {
+            throw new ConfigurationException(
+                $"[hold].sound \"{hold.Sound}\" is empty" +
+                (hold.DelaySeconds is null ? $" or longer than {HoldConfig.MaxDelaySeconds}s; shorten it, or set [hold].delay_seconds to cut it off." : "."));
+        }
     }
 
     // Previously only parsed inside NostrSignalingClient, which

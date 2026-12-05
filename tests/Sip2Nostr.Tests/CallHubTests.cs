@@ -146,7 +146,7 @@ public class CallHubTests
         }
     }
 
-    private sealed class FakeCall
+    internal sealed class FakeCall
     {
         private readonly TaskCompletionSource _hangupTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -156,18 +156,18 @@ public class CallHubTests
 
         public Call Call { get; }
 
-        public FakeCall()
+        public FakeCall(string number = "+4900000000", bool answers = true)
         {
             Call = new Call(
                 "call-id",
-                "+4900000000",
+                number,
                 "line",
                 new AudioFormat(SDPWellKnownMediaFormatsEnum.PCMA),
                 new FakeAudio(),
                 () =>
                 {
                     Answers++;
-                    return Task.FromResult(true);
+                    return Task.FromResult(answers);
                 },
                 () =>
                 {

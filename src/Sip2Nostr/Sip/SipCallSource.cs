@@ -35,7 +35,7 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
     private readonly ConfiguredDnsResolver _dns = new(config.Dns);
     private readonly SIPTransport _sipTransport = new();
     private readonly CallerListGate _callerListGate = new(
-        [new ConfigCallerListProvider(config.CallerList, logger.ForContext<ConfigCallerListProvider>())],
+        [new ConfigCallerListProvider(config.CallerList, !config.HoldActive, logger.ForContext<ConfigCallerListProvider>())],
         logger.ForContext<CallerListGate>());
     private SIPRegistrationUserAgent? _registration;
     private SIPUserAgent? _userAgent;

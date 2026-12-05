@@ -1281,6 +1281,63 @@ public class ConfigLoaderTests
         }
     }
 
+    private static string LoadHold(string holdBody)
+    {
+        var path = WriteTempConfig($"{NostrEnabledToml}\n\n[hold]\nenabled = true\n{holdBody}\n");
+        try
+        {
+            ConfigLoader.Load(path);
+            return string.Empty;
+        }
+        catch (ConfigurationException exception)
+        {
+            return exception.Message;
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    // 8 kHz 16-bit mono: 16000 bytes per second.
+    private static string LoadHoldWithSound(int seconds, string extraBody = "")
+    {
+        var soundPath = Path.Combine(Path.GetTempPath(), $"sip2nostr-test-{Guid.NewGuid():N}.pcm");
+        File.WriteAllBytes(soundPath, new byte[16000 * seconds]);
+        try
+        {
+            return LoadHold($"sound = \"{EscapeTomlString(soundPath)}\"\n{extraBody}");
+        }
+        finally
+        {
+            File.Delete(soundPath);
+        }
+    }
+
+    [Fact]
+    public void Load_HoldWithFixedDelayAndNoSound_Succeeds() =>
+        Assert.Equal(string.Empty, LoadHold("delay_seconds = 10"));
+
+    [Fact]
+    public void Load_HoldWithNoDelayAndNoSound_Throws() =>
+        Assert.Contains("needs a delay", LoadHold(""));
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(121)]
+    public void Load_HoldDelayOutOfRange_Throws(int seconds) =>
+        Assert.Contains("delay_seconds", LoadHold($"delay_seconds = {seconds}"));
+
+    [Fact]
+    public void Load_HoldSoundLongerThanTheLimit_ThrowsUnlessDelayCutsItOff()
+    {
+        Assert.Equal(string.Empty, LoadHoldWithSound(3));
+        Assert.Contains("longer than", LoadHoldWithSound(121));
+        Assert.Contains("is empty", LoadHoldWithSound(0));
+        Assert.Contains("is empty", LoadHoldWithSound(0, "delay_seconds = 5"));
+        Assert.Equal(string.Empty, LoadHoldWithSound(121, "delay_seconds = 30"));
+    }
+
     private static string WriteTempConfig(string toml)
     {
         var path = Path.Combine(Path.GetTempPath(), $"sip2nostr-test-{Guid.NewGuid():N}.toml");

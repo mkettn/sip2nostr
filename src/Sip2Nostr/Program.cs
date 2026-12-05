@@ -2,6 +2,7 @@ using System.Reflection;
 using Nostr.Sdk;
 using Serilog;
 using Serilog.Events;
+using Sip2Nostr.CallerList;
 using Sip2Nostr.Config;
 using Sip2Nostr.Hub;
 using Sip2Nostr.Signaling;
@@ -222,6 +223,16 @@ try
     var sinks = new List<ICallSink>();
     if (config.Nostr.Enabled)
     {
+        if (config.HoldActive)
+        {
+            // Only classifies (denyUnlisted: false) and stays quiet:
+            // SipCallSource's gate already logged this call's verdict.
+            var holdGate = new CallerListGate(
+                [new ConfigCallerListProvider(config.CallerList, denyUnlisted: false, Serilog.Core.Logger.None)],
+                Serilog.Core.Logger.None);
+            sinks.Add(new HoldSink(config.Hold, holdGate, voicemailSender.Enqueue, config.ConfigDirectory, Log.Logger.ForContext<HoldSink>()));
+        }
+
         sinks.Add(new NosCallSink(
             config.Nostr,
             config.WebRtc,
