@@ -109,7 +109,8 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
             if (request.Method == SIPMethodsEnum.INVITE &&
                 request.Header.To?.ToTag is null &&
                 string.IsNullOrWhiteSpace(request.Header.Replaces) &&
-                _userAgent.Dialogue is not null)
+                _userAgent.Dialogue is { } dialogue &&
+                request.Header.CallId != dialogue.CallId)
             {
                 RejectBusy(request);
             }

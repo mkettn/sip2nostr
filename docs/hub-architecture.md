@@ -28,10 +28,10 @@ can reuse the same sinks without reimplementing that logic.
   say) implements the same interface and needs no changes anywhere else.
 - **`Call`** (`Hub/Call.cs`) is the source-agnostic handle a sink works
   with: a call-id, the caller's number, an `ICallAudio`, a way to answer,
-  a way to hang up, and a task that completes when the call ends. A `Call` arrives *ringing*: nothing is
-  answered until a sink calls `AnswerAsync`, so a sink has to answer
-  before it can bridge or record anything - see "Who answers, and when"
-  below.
+  a way to hang up, and a task that completes when the call ends. A
+  `Call` arrives *ringing*: nothing is answered until a sink calls
+  `AnswerAsync`, so a sink has to answer before it can bridge or record
+  anything - see "Who answers, and when" below.
 - **`ICallAudio`** (`Hub/ICallAudio.cs`) has two send paths. `Send(RtpAudioFrame
   frame)` relays an RTP payload plus just enough header (timestamp, marker
   bit, payload type) to resend it unchanged elsewhere - the hub's fixed

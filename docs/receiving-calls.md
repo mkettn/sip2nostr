@@ -48,12 +48,14 @@ something is actually ready to take the call.
    it. Whatever number the provider routes to that account rings the same
    line.
 
-2. **Inbound `INVITE` dispatch.** `SIPUserAgent.OnIncomingCall` fires for
-   every inbound `INVITE`. The line carries one call at a time:
-   `SIPUserAgent` holds a single dialogue, and its `OnCallHungup` isn't
-   per-call, so while a call is in progress `SipCallSource.HandleIncomingCall`
-   answers any further `INVITE` with `486 Busy Here` straight away, without
-   ringing it first. Otherwise the call is handled by
+2. **Inbound `INVITE` dispatch.** The line carries one call at a time,
+   because `SIPUserAgent` holds a single dialogue. While a call is in
+   progress, any other `INVITE` gets `486 Busy Here` straight away,
+   without ringing it first: from `SipCallSource.HandleIncomingCall` while
+   the first call is still ringing, and from `SipCallSource`'s own
+   transport request handler once it's answered (`SIPUserAgent` raises
+   `OnIncomingCall` only while it holds no dialogue, and silently drops
+   a new `INVITE` otherwise). Otherwise the call is handled by
    `SipCallSource.AcceptAndRouteCallAsync`, and the line is free again once
    that returns - after every sink is done with the call and it's hung up.
 
