@@ -258,14 +258,13 @@ try
     }
     else
     {
-        sinks.Add(new LocalTestAudioSink(config.Lines, config.ConfigDirectory, Log.Logger.ForContext<LocalTestAudioSink>()));
+        sinks.Add(new LocalTestAudioSink(config.Sip.TestSound, config.ConfigDirectory, Log.Logger.ForContext<LocalTestAudioSink>()));
     }
 
     var hub = new CallHub(sinks, Log.Logger.ForContext<CallHub>());
 
     await using var source = new SipCallSource(config, Log.Logger.ForContext<SipCallSource>());
-    hub.Attach(source, cts.Token);
-    await source.StartAsync(cts.Token);
+    await source.StartAsync(call => hub.HandleAsync(call, cts.Token), cts.Token);
 
     // Plain stdout, not a log event: this is a one-time confirmation for
     // whoever's watching a foreground terminal, not something

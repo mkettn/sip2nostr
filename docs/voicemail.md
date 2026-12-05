@@ -326,7 +326,7 @@ so there's no engine selection setting - just its own requirements:
     that knows how to turn them into samples.
   - `SaveRecordingAsync` encodes the buffered PCM samples to Opus via
     `Sip/OpusCodec.Encode` (pure logic, unit tested; also used to
-    decode `[[lines]].sound`/`[voicemail].greeting_sound` files in
+    decode `[sip].test_sound`/`[voicemail].greeting_sound` files in
     `Shared/SoundFileResolver.cs` - see `docs/sound-files.md` for the
     format it requires and how a misconfigured file degrades) before
     writing the result under `recordings_dir` - so the file on disk is
@@ -359,7 +359,7 @@ so there's no engine selection setting - just its own requirements:
     From-header data), and `{call_id}` (`Call.CallId`, a `Guid` - not a
     phone number, but useful if you'd rather the caller's number not
     appear in filenames). A template that includes neither `{timestamp}`
-    nor `{call_id}` would let concurrent calls silently overwrite each
+    nor `{call_id}` would let successive calls silently overwrite each
     other's recording, and a rooted template or one containing a `..`
     segment could write outside `recordings_dir` entirely, so
     `Config/ConfigLoader.cs` rejects all three at startup (see below).
@@ -405,21 +405,7 @@ so there's no engine selection setting - just its own requirements:
     a mode's requirement unset is a valid choice, not a mistake (see
     Delivery backends above); what *is* still checked is whether a present
     `[voicemail].transcription_model_path` or `[voicemail].blossom_servers`
-    entry is itself well-formed. There's a
-    migration note worth calling out here too (also flagged in
-    `config.example.toml`, where an operator upgrading a live
-    config is more likely to see it): an older config's
-    `max_text_recording_seconds` (removed when the per-mode
-    recording-length split collapsed into the single `max_recording_seconds`
-    above) is silently ignored by Tomlyn rather than rejected -
-    deserializing an unmapped TOML key is a no-op, not a parse error
-    (pinned down by `ConfigLoaderTests.Load_ConfigWithRemovedMaxTextRecordingSecondsKey_IgnoresItInsteadOfFailing`,
-    rather than only asserted here). A config still carrying both keys
-    keeps working, but only `max_recording_seconds` has any effect now; if
-    it was left at the old audio-mode default (27s) while
-    `max_text_recording_seconds` held a longer value, every delivery mode
-    is now capped at 27s until `max_recording_seconds` itself is raised to
-    the ceiling actually wanted. `[voicemail].opus_resampler_quality`
+    entry is itself well-formed. `[voicemail].opus_resampler_quality`
     (default `VoicemailBudget.OpusResamplerQuality`, 5) is validated
     against the `0`-`10` range Concentus itself enforces (see the
     `VoicemailSink.cs` bullet above) - checking it here means a bad value
@@ -445,8 +431,7 @@ so there's no engine selection setting - just its own requirements:
     `AudioDeliveryBackend`/`FileDeliveryBackend`, neither of which
     reads it and would otherwise carry the full recording in memory for
     every "audio" job unread) - and writes it to an unbounded `System.Threading.Channels.Channel<SendJob>`, returning
-    immediately. It's a plain in-memory queue (multiple calls can enqueue
-    concurrently - `Channel` is built for that), not a persistent one, so
+    immediately. It's a plain in-memory queue, not a persistent one, so
     anything still queued at process shutdown is logged as undelivered;
     a `VoicemailAudioJob`'s Opus recording is safely already on disk
     regardless, but a dropped `MissedCallNoticeJob` has nothing else
@@ -550,8 +535,6 @@ so there's no engine selection setting - just its own requirements:
 - **DTMF-triggered early hangup, "press 1 to skip greeting", etc. are not
   implemented** - matches the existing "DTMF is not relayed" blind spot in
   `receiving-calls.md`.
-- **Concurrent calls are untested**, same caveat as the rest of the
-  SIP/RTP path per `receiving-calls.md`.
 - **The send queue is in-memory only, not persisted across restarts.** A
   voicemail recorded and enqueued but not yet sent when the process is
   stopped is lost from the queue (though its Opus file on disk is

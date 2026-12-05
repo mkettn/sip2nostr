@@ -7,7 +7,7 @@ namespace Sip2Nostr.Hub;
 // accommodate it.
 public interface ICallSource
 {
-    event Func<Call, Task> OnIncomingCall;
-
-    Task StartAsync(CancellationToken ct);
+    // The source carries one call at a time and treats the line as busy
+    // until the Task onIncomingCall returns for it completes.
+    Task StartAsync(Func<Call, Task> onIncomingCall, CancellationToken ct);
 }

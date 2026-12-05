@@ -226,14 +226,14 @@ public static class ConfigLoader
             ValidateTargetAndRelays(config);
         }
 
-        // Same reasoning as above, the other way around: [[lines]].sound
+        // Same reasoning as above, the other way around: [sip].test_sound
         // only matters to LocalTestAudioSink, which only exists when Nostr
         // is disabled; [voicemail].greeting_sound only matters to
         // VoicemailSink, which is only wired in when both Nostr and
         // voicemail are enabled (see Program.cs).
         if (!config.Nostr.Enabled)
         {
-            ValidateLineSoundFiles(config);
+            ValidateTestSoundFile(config);
         }
 
         if (config.Nostr.Enabled && config.Voicemail.Enabled)
@@ -378,28 +378,17 @@ public static class ConfigLoader
         }
     }
 
-    // [[lines]].sound used to be resolved lazily, the first time
-    // LocalTestAudioSink actually needed to play the file - a bad
-    // path/format/decode failure just fell back to a sine-wave tone,
-    // logged at Warning, discoverable only by placing a call.
-    // SoundFileResolver.TryResolve embeds the specific reason (missing
-    // file, unsupported format, decode failure) directly in the exception
-    // below, rather than relying on it having been logged separately - see
-    // docs/sound-files.md.
-    private static void ValidateLineSoundFiles(AppConfig config)
+    private static void ValidateTestSoundFile(AppConfig config)
     {
-        foreach (var line in config.Lines)
+        if (string.IsNullOrWhiteSpace(config.Sip.TestSound))
         {
-            if (string.IsNullOrWhiteSpace(line.Sound))
-            {
-                continue;
-            }
+            return;
+        }
 
-            var (_, failureReason) = SoundFileResolver.TryResolve(line.Sound, config.ConfigDirectory);
-            if (failureReason is not null)
-            {
-                throw new ConfigurationException($"[[lines]] \"{line.Label}\" sound \"{line.Sound}\": {failureReason}");
-            }
+        var (_, failureReason) = SoundFileResolver.TryResolve(config.Sip.TestSound, config.ConfigDirectory);
+        if (failureReason is not null)
+        {
+            throw new ConfigurationException($"[sip].test_sound \"{config.Sip.TestSound}\": {failureReason}");
         }
     }
 

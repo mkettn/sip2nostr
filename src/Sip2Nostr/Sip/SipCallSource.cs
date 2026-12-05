@@ -14,12 +14,10 @@ using Sip2Nostr.Hub;
 
 namespace Sip2Nostr.Sip;
 
-// Registers to the VoIP provider and raises OnIncomingCall for CallHub to
-// route while the caller is ringing. One REGISTER covers the whole account
-// - [sip] carries a single set of credentials for the trunk; [[lines]] are
-// the DIDs that can ring on it. In the MVP every line rings the same
-// target_npub (no per-line routing yet), so the matched line is only used
-// for logging and for LocalTestAudioSink's per-line sound.
+// Registers to the VoIP provider and hands each call to CallHub while the
+// caller is ringing. One REGISTER covers the account, and every INVITE it
+// receives is the same line. That line carries one call at a time, because
+// SIPUserAgent holds a single dialogue: any other INVITE gets 486 Busy Here.
 public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSource, IAsyncDisposable
 {
     private const int RegistrationExpirySeconds = 3600;
@@ -45,11 +43,13 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
     private bool _hasLoggedOperational;
     private string? _contactHost;
     private readonly ConcurrentDictionary<string, byte> _loggedInviteCallIds = new();
+    private int _callInProgress;
 
-    public event Func<Call, Task>? OnIncomingCall;
+    private Func<Call, Task> _onIncomingCall = _ => Task.CompletedTask;
 
-    public async Task StartAsync(CancellationToken ct)
+    public async Task StartAsync(Func<Call, Task> onIncomingCall, CancellationToken ct)
     {
+        _onIncomingCall = onIncomingCall;
         logger.Information("Starting SIP transport on UDP {ListenEndpoint}.", "0.0.0.0:5060");
         InstallSipTraceLogging();
 
@@ -99,7 +99,24 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
         InstallSipUriResolver(providerEndpoint);
 
         _userAgent = new SIPUserAgent(_sipTransport, null, true, null);
-        _userAgent.OnIncomingCall += (ua, req) => HandleIncomingCall(ua, req, ct);
+        _userAgent.OnIncomingCall += (_, req) => HandleIncomingCall(req, ct);
+
+        // SIPUserAgent raises OnIncomingCall only while it has no dialogue;
+        // once a call is answered it drops any new INVITE without a
+        // response, so the busy reply for that case has to come from here.
+        _sipTransport.SIPTransportRequestReceived += (_, _, request) =>
+        {
+            if (request.Method == SIPMethodsEnum.INVITE &&
+                request.Header.To?.ToTag is null &&
+                string.IsNullOrWhiteSpace(request.Header.Replaces) &&
+                _userAgent.Dialogue is { } dialogue &&
+                request.Header.CallId != dialogue.CallId)
+            {
+                RejectBusy(request);
+            }
+
+            return Task.CompletedTask;
+        };
         _userAgent.OnTransactionStateChange += transaction =>
         {
             logger.Information(
@@ -196,29 +213,42 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
         _ = MonitorRegistrationStartupAsync(_registration, ct);
     }
 
-    private void HandleIncomingCall(SIPUserAgent ua, SIPRequest inviteRequest, CancellationToken ct)
+    private void HandleIncomingCall(SIPRequest inviteRequest, CancellationToken ct)
     {
-        var matchedLine = config.Lines.FirstOrDefault(l =>
-            SIPURI.TryParse(l.Uri, out var lineUri) && lineUri.User == inviteRequest.URI.User);
-        var label = matchedLine?.Label ?? "(unmatched line)";
         logger.Information(
-            "Incoming SIP call for {RequestUri}; line: {LineLabel}; from: {FromUri}.",
+            "Incoming SIP call for {RequestUri}; from: {FromUri}.",
             inviteRequest.URI,
-            label,
             inviteRequest.Header.From?.FromURI);
 
-        _ = HandleIncomingCallSafeAsync(ua, inviteRequest, matchedLine, ct);
+        if (Interlocked.CompareExchange(ref _callInProgress, 1, 0) != 0)
+        {
+            RejectBusy(inviteRequest);
+            return;
+        }
+
+        _ = HandleIncomingCallSafeAsync(inviteRequest, ct);
     }
 
-    private async Task HandleIncomingCallSafeAsync(
-        SIPUserAgent ua,
-        SIPRequest inviteRequest,
-        LineConfig? matchedLine,
-        CancellationToken ct)
+    // Not ua.AcceptCall(...).Reject(...): AcceptCall sends 180 Ringing
+    // before it can be rejected, so the busy caller would briefly hear
+    // ringback.
+    private void RejectBusy(SIPRequest inviteRequest)
+    {
+        logger.Information("Already on a call; rejecting the call from {FromUri} as busy.", inviteRequest.Header.From?.FromURI);
+        var transaction = new UASInviteTransaction(_sipTransport, inviteRequest, null);
+        var busy = SIPResponse.GetResponse(inviteRequest, SIPResponseStatusCodesEnum.BusyHere, null);
+
+        // GetResponse reuses the request's To header, and nothing else
+        // tags it when no 180 went out first.
+        busy.Header.To.ToTag = transaction.LocalTag;
+        transaction.SendFinalResponse(busy);
+    }
+
+    private async Task HandleIncomingCallSafeAsync(SIPRequest inviteRequest, CancellationToken ct)
     {
         try
         {
-            await AcceptAndRouteCallAsync(ua, inviteRequest, matchedLine, ct);
+            await AcceptAndRouteCallAsync(inviteRequest, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -228,17 +258,18 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
         {
             logger.Error(exception, "Incoming call handling failed for {RequestUri}.", inviteRequest.URI);
         }
+        finally
+        {
+            Volatile.Write(ref _callInProgress, 0);
+        }
     }
 
     // Hands a ringing SIP call to CallHub and answers it only once a sink
     // says it's ready to take it - see Call.cs for the contract and
     // docs/hub-architecture.md for why the decision lives there.
-    private async Task AcceptAndRouteCallAsync(
-        SIPUserAgent ua,
-        SIPRequest inviteRequest,
-        LineConfig? matchedLine,
-        CancellationToken ct)
+    private async Task AcceptAndRouteCallAsync(SIPRequest inviteRequest, CancellationToken ct)
     {
+        var ua = _userAgent!;
         logger.Information("Accepting SIP call for {RequestUri}.", inviteRequest.URI);
         LogInviteSdp(inviteRequest);
         var selectedAudioFormat = SelectOfferedG711Format(inviteRequest);
@@ -281,7 +312,7 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
         var callId = Guid.NewGuid().ToString();
         logger.Information("SIP call ringing with call-id {CallId}.", callId);
 
-        // Wired up before OnIncomingCall is raised (not after) so a caller
+        // Wired up before the call is handed over (not after) so a caller
         // hangup while a sink is still working on the call (waiting for a
         // WebRTC answer, recording voicemail) is observed promptly instead
         // of only surfacing when the sink gives up on its own.
@@ -353,7 +384,6 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
         var call = new Call(
             callId,
             callerNumber,
-            matchedLine?.Label,
             new AudioFormat(selectedAudioFormat),
             new RtpSessionCallAudio(sipMediaSession),
             () => answerOnce.Value,
@@ -393,18 +423,7 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
 
         try
         {
-            // ua (the shared _userAgent) only ever raises one incoming call
-            // at a time in practice, but OnIncomingCall is a public event -
-            // await every subscriber explicitly rather than Invoke(), which
-            // on a multicast delegate only awaits whichever Task the last
-            // subscriber returned.
-            if (OnIncomingCall is not null)
-            {
-                foreach (var handler in OnIncomingCall.GetInvocationList())
-                {
-                    await ((Func<Call, Task>)handler)(call);
-                }
-            }
+            await _onIncomingCall(call);
         }
         finally
         {

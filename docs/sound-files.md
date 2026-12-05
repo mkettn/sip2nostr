@@ -1,6 +1,6 @@
 # Configuring Sound Files
 
-This covers `[[lines]].sound` (looped test audio, `LocalTestAudioSink`),
+This covers `[sip].test_sound` (looped test audio, `LocalTestAudioSink`),
 `[voicemail].greeting_sound` (the voicemail greeting, `VoicemailSink`) and
 `[hold].sound` (the call hold sound, `HoldSink`) - all configured sound
 files, resolved the same way by `Shared/SoundFileResolver.cs`. sip2nostr has no external-process
@@ -94,7 +94,7 @@ $ ffmpeg -i greeting.wav -ac 1 -ar 8000 -f s16le greeting.pcm
 
 ## What happens if a file can't be used
 
-A configured (non-empty) `[[lines]].sound`, `[voicemail].greeting_sound` or
+A configured (non-empty) `[sip].test_sound`, `[voicemail].greeting_sound` or
 `[hold].sound`
 that doesn't exist, isn't `.pcm`/`.raw`/`.s16le`/`.opus`, or fails to
 decode (wrong codec, corrupt, etc.) is a **startup error**: `ConfigLoader`
@@ -116,27 +116,25 @@ The possible reasons:
   decodable Opus stream (see "Why only `.opus`, not `.ogg`" above) or is
   genuinely corrupt.
 
-Leaving `sound`/`greeting_sound` unset entirely is fine - that's the
+Leaving `test_sound`/`greeting_sound` unset entirely is fine - that's the
 "no sound file configured, play a tone instead" case (a looping sine wave
-for `[[lines]].sound`, a short tone before recording for
+for `[sip].test_sound`, a short tone before recording for
 `[voicemail].greeting_sound`), unrelated to the fail-fast check above,
 which only ever fires for a value that's actually set but broken.
 
 This check only runs for the sink that would actually play the file:
-`[[lines]].sound` only when `[nostr].enabled = false` (`LocalTestAudioSink`
+`[sip].test_sound` only when `[nostr].enabled = false` (`LocalTestAudioSink`
 is the only reader), `[voicemail].greeting_sound` only when `[nostr]` *and*
 `[voicemail]` are both enabled (`VoicemailSink`'s the only reader) - see
-`Program.cs`'s sink wiring. A broken `sound`/`greeting_sound` left over
+`Program.cs`'s sink wiring. A broken `test_sound`/`greeting_sound` left over
 from switching modes doesn't block startup in a mode where it's never
 read.
 
 ## Config reference
 
 ```toml
-[[lines]]
-uri = "sip:+4989123456@sip.your-provider.de"
-label = "main"
-sound = "sounds/test.opus"          # relative to the config file unless rooted
+[sip]
+test_sound = "sounds/test.opus"     # relative to the config file unless rooted
 
 [voicemail]
 greeting_sound = "sounds/greeting.opus"
