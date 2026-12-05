@@ -156,7 +156,7 @@ public class CallHubTests
 
         public Call Call { get; }
 
-        public FakeCall(string number = "+4900000000")
+        public FakeCall(string number = "+4900000000", bool answers = true)
         {
             Call = new Call(
                 "call-id",
@@ -167,7 +167,7 @@ public class CallHubTests
                 () =>
                 {
                     Answers++;
-                    return Task.FromResult(true);
+                    return Task.FromResult(answers);
                 },
                 () =>
                 {

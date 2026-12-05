@@ -1,8 +1,9 @@
 # Configuring Sound Files
 
 This covers `[[lines]].sound` (looped test audio, `LocalTestAudioSink`)
-and `[voicemail].greeting_sound` (the voicemail greeting,
-`VoicemailSink`) - both configured sound files, resolved the same way by
+`[voicemail].greeting_sound` (the voicemail greeting, `VoicemailSink`) and
+`[hold].sound` (the call hold sound, `HoldSink`) - all configured sound
+files, resolved the same way by
 `Shared/SoundFileResolver.cs`. sip2nostr has no external-process
 dependency (see issue #17): there's no `ffmpeg` or any other converter
 running in the background, so a configured sound file has to already be
@@ -94,7 +95,8 @@ $ ffmpeg -i greeting.wav -ac 1 -ar 8000 -f s16le greeting.pcm
 
 ## What happens if a file can't be used
 
-A configured (non-empty) `[[lines]].sound` or `[voicemail].greeting_sound`
+A configured (non-empty) `[[lines]].sound`, `[voicemail].greeting_sound` or
+`[hold].sound`
 that doesn't exist, isn't `.pcm`/`.raw`/`.s16le`/`.opus`, or fails to
 decode (wrong codec, corrupt, etc.) is a **startup error**: `ConfigLoader`
 eagerly resolves every configured sound file via the same

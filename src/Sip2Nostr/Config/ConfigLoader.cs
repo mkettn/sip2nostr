@@ -247,8 +247,7 @@ public static class ConfigLoader
         }
     }
 
-    // [hold] is only read by HoldSink, wired in only when both [nostr] and
-    // [hold] are enabled (see Program.cs) - gated like the checks above.
+    // Gated on HoldActive like the checks above: HoldSink is only wired in then.
     private static void ValidateHold(AppConfig config)
     {
         var hold = config.Hold;
@@ -274,14 +273,13 @@ public static class ConfigLoader
             throw new ConfigurationException($"[hold].sound \"{hold.Sound}\": {failureReason}");
         }
 
-        // Without delay_seconds the sound's own length is the delay, so it
-        // gets the same ceiling.
+        // Without delay_seconds the sound's length is the delay.
         var length = HoldConfig.SoundLength(resolvedPath!).TotalSeconds;
-        if (hold.DelaySeconds is null && (length <= 0 || length > HoldConfig.MaxDelaySeconds))
+        if (length <= 0 || (hold.DelaySeconds is null && length > HoldConfig.MaxDelaySeconds))
         {
             throw new ConfigurationException(
-                $"[hold].sound \"{hold.Sound}\" is empty or longer than {HoldConfig.MaxDelaySeconds}s; " +
-                "shorten it, or set [hold].delay_seconds to cut it off.");
+                $"[hold].sound \"{hold.Sound}\" is empty" +
+                (hold.DelaySeconds is null ? $" or longer than {HoldConfig.MaxDelaySeconds}s; shorten it, or set [hold].delay_seconds to cut it off." : "."));
         }
     }
 

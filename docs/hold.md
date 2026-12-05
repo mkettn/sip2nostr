@@ -31,8 +31,8 @@ instead of rejected (see `docs/caller-allowlist.md`).
 
 A caller who hangs up during the hold ends the call without ringing you.
 The hold DM is a heads-up on top of voicemail's one DM per missed call
-(`docs/voicemail.md`). If the sound can't be played, the call goes straight
-to the Nostr ring.
+(`docs/voicemail.md`). If the sound can't be played or the call can't be
+answered, it goes straight to the Nostr ring.
 
 ## The delay
 

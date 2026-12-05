@@ -228,8 +228,7 @@ public sealed class HoldConfig
 {
     public const int MaxDelaySeconds = 120;
 
-    // SoundFileResolver always resolves to raw 8 kHz mono 16-bit PCM, so a
-    // file's length in bytes is its playing time. A vanished file is zero.
+    // Resolved sounds are raw 8 kHz 16-bit PCM: 16000 bytes per second.
     public static TimeSpan SoundLength(string resolvedPcmPath) =>
         TimeSpan.FromSeconds(File.Exists(resolvedPcmPath) ? new FileInfo(resolvedPcmPath).Length / 16000.0 : 0);
 

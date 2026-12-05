@@ -1299,9 +1299,9 @@ public class ConfigLoaderTests
         }
     }
 
+    // 8 kHz 16-bit mono: 16000 bytes per second.
     private static string LoadHoldWithSound(int seconds, string extraBody = "")
     {
-        // 8 kHz 16-bit mono: 16000 bytes per second.
         var soundPath = Path.Combine(Path.GetTempPath(), $"sip2nostr-test-{Guid.NewGuid():N}.pcm");
         File.WriteAllBytes(soundPath, new byte[16000 * seconds]);
         try
@@ -1333,6 +1333,8 @@ public class ConfigLoaderTests
     {
         Assert.Equal(string.Empty, LoadHoldWithSound(3));
         Assert.Contains("longer than", LoadHoldWithSound(121));
+        Assert.Contains("is empty", LoadHoldWithSound(0));
+        Assert.Contains("is empty", LoadHoldWithSound(0, "delay_seconds = 5"));
         Assert.Equal(string.Empty, LoadHoldWithSound(121, "delay_seconds = 30"));
     }
 

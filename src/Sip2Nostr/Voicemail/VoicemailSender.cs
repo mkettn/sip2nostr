@@ -6,7 +6,7 @@ using Sip2Nostr.Signaling;
 
 namespace Sip2Nostr.Voicemail;
 
-// Background worker that owns delivery of missed-call notices and
+// Background worker that owns delivery of call notices and
 // recorded voicemails - see docs/voicemail.md for the full flow. How a
 // VoicemailAudioJob turns into DM content (inlined audio, a transcript,
 // or an encrypted Blossom upload) is delegated to the configured
@@ -196,7 +196,7 @@ public sealed class VoicemailSender : IAsyncDisposable
         }
         catch (Exception exception)
         {
-            _logger.Error(exception, "Failed to prepare missed-call notice for call {CallId} for sending.", job.CallId);
+            _logger.Error(exception, "Failed to prepare notice for call {CallId} for sending.", job.CallId);
             return null;
         }
     }
@@ -244,7 +244,7 @@ public sealed class VoicemailSender : IAsyncDisposable
         }
         catch (Exception exception)
         {
-            _logger.Error(exception, "Failed to send missed-call notice for call {CallId} over Nostr.", prepared.Job.CallId);
+            _logger.Error(exception, "Failed to send notice for call {CallId} over Nostr.", prepared.Job.CallId);
         }
     }
 

@@ -225,11 +225,11 @@ try
     {
         if (config.HoldActive)
         {
-            // denyUnlisted: false because this gate only classifies; the
-            // rejecting one is SipCallSource's.
+            // Only classifies (denyUnlisted: false) and stays quiet:
+            // SipCallSource's gate already logged this call's verdict.
             var holdGate = new CallerListGate(
-                [new ConfigCallerListProvider(config.CallerList, denyUnlisted: false, Log.Logger.ForContext<ConfigCallerListProvider>())],
-                Log.Logger.ForContext<CallerListGate>());
+                [new ConfigCallerListProvider(config.CallerList, denyUnlisted: false, Serilog.Core.Logger.None)],
+                Serilog.Core.Logger.None);
             sinks.Add(new HoldSink(config.Hold, holdGate, voicemailSender.Enqueue, config.ConfigDirectory, Log.Logger.ForContext<HoldSink>()));
         }
 
