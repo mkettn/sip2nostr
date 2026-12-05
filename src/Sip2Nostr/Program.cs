@@ -225,8 +225,8 @@ try
     {
         if (config.HoldActive)
         {
-            // Same list as SipCallSource's own gate, so "unlisted" means
-            // the same thing at both: SipCallSource rejects, this holds.
+            // denyUnlisted: false because this gate only classifies; the
+            // rejecting one is SipCallSource's.
             var holdGate = new CallerListGate(
                 [new ConfigCallerListProvider(config.CallerList, denyUnlisted: false, Log.Logger.ForContext<ConfigCallerListProvider>())],
                 Log.Logger.ForContext<CallerListGate>());

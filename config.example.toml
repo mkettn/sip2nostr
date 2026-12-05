@@ -86,20 +86,15 @@ blacklist = []
 whitelist = []
 
 [hold]
-# Keep selected callers on the line while you are notified over Nostr,
-# before your phone rings. The call is answered, target_npub gets a DM, the
-# caller hears `sound`, and then the usual Nostr ring starts. Only applies
-# with [nostr].enabled = true. See docs/hold.md.
+# Callers on neither [callerlist] list are answered and kept on the line
+# while target_npub is notified, then your phone rings. With a non-empty
+# whitelist they are held instead of rejected. Needs [nostr].enabled.
+# See docs/hold.md.
 enabled = false
-# Hold callers on neither list. With a non-empty [callerlist].whitelist
-# this holds non-whitelisted callers instead of rejecting them.
-unlisted = true
-# Always held, even if whitelisted (a blacklist match still rejects).
-numbers = []
-# Played during the hold; see docs/sound-files.md for formats.
+# Played during the hold (formats: docs/sound-files.md).
 # sound = "sounds/hold.opus"
-# Fixed hold time (1-120s). Leave unset to hold for exactly as long as
-# `sound` plays once; with it set, `sound` loops or is cut off.
+# Hold time, 1-120s. Unset: exactly as long as `sound` plays once. Set:
+# `sound` loops or is cut off.
 # delay_seconds = 20
 
 [voicemail]

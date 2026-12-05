@@ -2,7 +2,6 @@ using System.Text;
 using Nostr.Sdk;
 using Serilog.Events;
 using Tomlyn;
-using Sip2Nostr.CallerList;
 using Sip2Nostr.Dns;
 using Sip2Nostr.Shared;
 
@@ -253,39 +252,10 @@ public static class ConfigLoader
     private static void ValidateHold(AppConfig config)
     {
         var hold = config.Hold;
-
-        if (!hold.Unlisted && hold.Numbers.Count == 0)
+        if (hold.DelaySeconds is int seconds && (seconds <= 0 || seconds > HoldConfig.MaxDelaySeconds))
         {
             throw new ConfigurationException(
-                "[hold] would never hold a call: set [hold].unlisted = true or list at least one number in [hold].numbers.");
-        }
-
-        foreach (var number in hold.Numbers)
-        {
-            if (PhoneNumberNormalizer.Normalize(number).Length == 0)
-            {
-                throw new ConfigurationException($"[hold].numbers entry \"{number}\" contains no digits.");
-            }
-        }
-
-        // SipCallSource rejects a non-whitelisted number before any sink
-        // sees it, so HoldSink could never hold this one.
-        if (!hold.Unlisted && config.CallerList.Whitelist.Count > 0)
-        {
-            var whitelist = config.CallerList.Whitelist.Select(PhoneNumberNormalizer.Normalize).ToHashSet();
-            var rejected = hold.Numbers.FirstOrDefault(number => !whitelist.Contains(PhoneNumberNormalizer.Normalize(number)));
-            if (rejected is not null)
-            {
-                throw new ConfigurationException(
-                    $"[hold].numbers entry \"{rejected}\" is not on [callerlist].whitelist, so it would be rejected " +
-                    "before it could be held. Whitelist it, or set [hold].unlisted = true.");
-            }
-        }
-
-        if (hold.DelaySeconds is int delaySeconds && (delaySeconds <= 0 || delaySeconds > HoldConfig.MaxDelaySeconds))
-        {
-            throw new ConfigurationException(
-                $"[hold].delay_seconds must be between 1 and {HoldConfig.MaxDelaySeconds}, got {delaySeconds}.");
+                $"[hold].delay_seconds must be between 1 and {HoldConfig.MaxDelaySeconds}, got {seconds}.");
         }
 
         if (string.IsNullOrWhiteSpace(hold.Sound))
@@ -305,8 +275,9 @@ public static class ConfigLoader
         }
 
         // Without delay_seconds the sound's own length is the delay, so it
-        // gets the same ceiling delay_seconds does.
-        if (hold.DelaySeconds is null && !HoldDelay.IsWithinLimit(HoldDelay.OfSoundFile(resolvedPath!)))
+        // gets the same ceiling.
+        var length = HoldDelay.OfSoundFile(resolvedPath!).TotalSeconds;
+        if (hold.DelaySeconds is null && (length <= 0 || length > HoldConfig.MaxDelaySeconds))
         {
             throw new ConfigurationException(
                 $"[hold].sound \"{hold.Sound}\" is empty or longer than {HoldConfig.MaxDelaySeconds}s; " +

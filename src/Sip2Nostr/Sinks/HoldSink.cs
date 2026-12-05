@@ -9,8 +9,8 @@ using Sip2Nostr.Voicemail;
 
 namespace Sip2Nostr.Sinks;
 
-// First in the Nostr chain when [hold] is enabled: answers a selected
-// caller (see docs/hold.md), tells target_npub about the call over Nostr,
+// First in the Nostr chain when [hold] is enabled: answers a caller on
+// neither list (see docs/hold.md), tells target_npub about the call over Nostr,
 // plays the hold sound for the configured delay, then declines so
 // NosCallSink rings the callee. The call is answered here rather than left
 // ringing because the caller can only be played audio on an answered call;
@@ -25,13 +25,9 @@ public sealed class HoldSink(
     string configDirectory,
     ILogger logger) : ICallSink
 {
-    private readonly HashSet<string> _heldNumbers = holdConfig.Numbers
-        .Select(PhoneNumberNormalizer.Normalize)
-        .ToHashSet();
-
     public async Task<bool> TryHandleAsync(Call call, CancellationToken ct)
     {
-        if (!await ShouldHoldAsync(call, ct))
+        if (await callerListGate.ClassifyAsync(call.CallerNumber, ct) != CallerStanding.Unlisted)
         {
             return false;
         }
@@ -159,16 +155,5 @@ public sealed class HoldSink(
             await source.CloseAudio();
             stream?.Dispose();
         }
-    }
-
-    private async Task<bool> ShouldHoldAsync(Call call, CancellationToken ct)
-    {
-        if (_heldNumbers.Contains(call.CallerNumber))
-        {
-            return true;
-        }
-
-        return holdConfig.Unlisted &&
-            await callerListGate.ClassifyAsync(call.CallerNumber, ct) == CallerStanding.Unlisted;
     }
 }

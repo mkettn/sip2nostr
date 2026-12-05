@@ -51,29 +51,6 @@ public class HoldSinkTests
     }
 
     [Fact]
-    public async Task ListedNumberIsHeldEvenWhenWhitelisted()
-    {
-        var notices = new List<SendJob>();
-        var call = new FakeCall(Whitelisted);
-        var hold = new HoldConfig { DelaySeconds = 1, Unlisted = false, Numbers = ["+492000"] };
-        var list = new CallerListConfig { Whitelist = ["+492000"] };
-
-        await SinkFor(hold, notices, list).TryHandleAsync(call.Call, default);
-
-        Assert.Equal(1, call.Answers);
-    }
-
-    [Fact]
-    public async Task UnlistedCallerIsNotHeldWhenUnlistedIsOff()
-    {
-        var call = new FakeCall(Unknown);
-
-        await SinkFor(new HoldConfig { DelaySeconds = 1, Unlisted = false }, []).TryHandleAsync(call.Call, default);
-
-        Assert.Equal(0, call.Answers);
-    }
-
-    [Fact]
     public async Task CallerHangingUpDuringTheHoldEndsTheCallWithAMissedCallNotice()
     {
         var notices = new List<SendJob>();
@@ -159,14 +136,6 @@ public class HoldSinkTests
             File.Delete(path);
         }
     }
-
-    [Theory]
-    [InlineData(0, false)]
-    [InlineData(1, true)]
-    [InlineData(HoldConfig.MaxDelaySeconds, true)]
-    [InlineData(HoldConfig.MaxDelaySeconds + 1, false)]
-    public void DelayLimitIsInclusiveOfTheMaximum(int seconds, bool expected) =>
-        Assert.Equal(expected, HoldDelay.IsWithinLimit(TimeSpan.FromSeconds(seconds)));
 
     private sealed class FakeCall
     {

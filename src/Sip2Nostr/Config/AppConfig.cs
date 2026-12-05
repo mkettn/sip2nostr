@@ -61,11 +61,6 @@ public sealed class AppConfig
     // [hold] is inert with [nostr].enabled = false.
     [property: TomlIgnore]
     public bool HoldActive => Nostr.Enabled && Hold.Enabled;
-
-    // A non-empty whitelist rejects everyone else unless those callers are
-    // held instead.
-    [property: TomlIgnore]
-    public bool DenyUnlistedCallers => !(HoldActive && Hold.Unlisted);
 }
 
 public sealed class SipConfig
@@ -227,26 +222,14 @@ public sealed class CallerListConfig
     public List<string> Whitelist { get; init; } = [];
 }
 
-// Holds selected callers before NosCallSink rings the callee: the call is
-// answered, target_npub gets a Nostr DM about it, and the caller hears
-// `sound` until the delay is over - see docs/hold.md. Opt-in (disabled by
-// default).
+// Holds callers on neither [callerlist] list before NosCallSink rings the
+// callee - see docs/hold.md. Opt-in (disabled by default).
 public sealed class HoldConfig
 {
     public const int MaxDelaySeconds = 120;
 
     [property: TomlPropertyName("enabled")]
     public bool Enabled { get; init; } = false;
-
-    // Hold callers on neither list. Also stops a non-empty
-    // [callerlist].whitelist from rejecting them, since they're held
-    // instead - blacklisted callers are still rejected.
-    [property: TomlPropertyName("unlisted")]
-    public bool Unlisted { get; init; } = true;
-
-    // Always held, whichever list they're on (except the blacklist).
-    [property: TomlPropertyName("numbers")]
-    public List<string> Numbers { get; init; } = [];
 
     [property: TomlPropertyName("sound")]
     public string? Sound { get; init; }
