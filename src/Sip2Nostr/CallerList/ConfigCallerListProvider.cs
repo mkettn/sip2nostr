@@ -3,13 +3,6 @@ using Sip2Nostr.Config;
 
 namespace Sip2Nostr.CallerList;
 
-// Config-backed blacklist/whitelist. Precedence: a blacklist match always
-// denies. A non-empty whitelist switches to deny-by-default - only
-// whitelisted numbers are allowed. An empty whitelist means blacklist-only
-// mode: anything not blacklisted is NoMatch, left for CallerListGate to
-// resolve to "allowed" by default. denyUnlisted = false (call hold is on
-// for unlisted callers - see HoldStage) makes a non-whitelisted number
-// NoMatch too, so it reaches the hold instead of being rejected.
 public sealed class ConfigCallerListProvider : ICallerListProvider
 {
     private readonly HashSet<string> _blacklist;

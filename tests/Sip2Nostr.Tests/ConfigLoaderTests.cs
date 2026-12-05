@@ -917,10 +917,6 @@ public class ConfigLoaderTests
     [Fact]
     public void Load_InvalidTargetNpubWhenNostrDisabled_Succeeds()
     {
-        // The documented [nostr].enabled = false local SIP-test path
-        // (docs/receiving-calls.md) never touches target_npub - NosCallStage
-        // isn't even constructed - so a garbage value there shouldn't block
-        // startup.
         var toml = MinimalValidToml.Replace($"target_npub = \"{TargetNpub}\"", "target_npub = \"not-a-valid-key\"");
         var path = WriteTempConfig(toml);
         try
@@ -1003,8 +999,6 @@ public class ConfigLoaderTests
     [Fact]
     public void Load_MissingGreetingSoundFile_Throws()
     {
-        // greeting_sound only matters to VoicemailStage, wired in only when
-        // both [nostr] and [voicemail] are enabled - see Program.cs.
         var toml = $"{NostrEnabledToml}\n\n[voicemail]\nenabled = true\ngreeting_sound = \"does-not-exist.opus\"\n";
         var path = WriteTempConfig(toml);
         try
@@ -1021,8 +1015,6 @@ public class ConfigLoaderTests
     [Fact]
     public void Load_GreetingSoundUnusedWhenVoicemailDisabled_Succeeds()
     {
-        // [voicemail].enabled defaults to false - a broken greeting_sound
-        // shouldn't block startup when VoicemailStage is never constructed.
         var toml = $"{NostrEnabledToml}\n\n[voicemail]\ngreeting_sound = \"does-not-exist.opus\"\n";
         var path = WriteTempConfig(toml);
         try
@@ -1087,9 +1079,6 @@ public class ConfigLoaderTests
     [Fact]
     public void Load_MissingTestSoundFile_ThrowsNamingTheSetting()
     {
-        // [sip].test_sound only matters to LocalTestAudioStage, wired in only
-        // when [nostr] is disabled - see Program.cs - so this uses
-        // MinimalValidToml (enabled = false), not NostrEnabledToml.
         var toml = MinimalValidToml.Replace(
             "password = \"pass\"",
             "password = \"pass\"\ntest_sound = \"does-not-exist.opus\"");
@@ -1108,9 +1097,6 @@ public class ConfigLoaderTests
     [Fact]
     public void Load_InvalidTestSoundWhenNostrEnabled_Succeeds()
     {
-        // The inverse of Load_MissingTestSoundFile_ThrowsNamingTheSetting:
-        // LocalTestAudioStage never runs when [nostr] is enabled, so a
-        // broken [sip].test_sound shouldn't block startup in that mode.
         var toml = NostrEnabledToml.Replace(
             "password = \"pass\"",
             "password = \"pass\"\ntest_sound = \"does-not-exist.opus\"");

@@ -387,8 +387,11 @@ so there's no engine selection setting - just its own requirements:
     inside `Task.Delay` as every call being silently routed to voicemail
     with a misleading "signaling failed" log line. `max_recording_seconds`
     is also rejected there if it exceeds `Shared/VoicemailBudget.cs`'s
-    `MaxRecordingSecondsCeiling` (3600s) - a single ceiling regardless of
-    `delivery`, since neither mode inlines the recording in the DM: it's
+    `MaxRecordingSecondsCeiling` (3600s; an order-of-magnitude memory budget:
+    8 kHz mono 16-bit PCM is 16,000 bytes/s, so an hour is ~57.6 MB in
+    `VoicemailStage`'s buffer before list growth or the copy
+    `VoicemailAudioJob.Samples` keeps in the send queue) - a single
+    ceiling regardless of `delivery`, since neither mode inlines the recording in the DM: it's
     purely a sanity limit on how much PCM `VoicemailStage` buffers in memory
     while recording, not a size budget, so a value that would buffer more
     than intended fails at startup rather than only after a caller has

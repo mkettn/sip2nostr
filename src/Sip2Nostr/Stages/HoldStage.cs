@@ -9,12 +9,6 @@ using Sip2Nostr.Voicemail;
 
 namespace Sip2Nostr.Stages;
 
-// First in the Nostr pipeline when [hold] is enabled: answers a caller on
-// neither list (see docs/hold.md), notifies target_npub, plays the hold
-// sound, then continues so NosCallStage rings the callee. Answering here is
-// the only way to play audio; NosCallStage's own AnswerAsync later sees the
-// same outcome (see Call.cs). Done only when the caller is gone before the
-// hold ends - there's nobody left to ring for.
 public sealed class HoldStage(
     HoldConfig holdConfig,
     CallerListGate callerListGate,
@@ -46,9 +40,6 @@ public sealed class HoldStage(
 
         if (!await call.AnswerAsync())
         {
-            // Can't be answered at all (caller gone, or the source failed):
-            // NosCallStage's own AnswerAsync sees the same outcome and ends
-            // the call properly.
             logger.Information("Call {CallId} could not be answered for the hold.", call.CallId);
             return StageResult.Continue;
         }
@@ -62,7 +53,6 @@ public sealed class HoldStage(
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // Already answered: CallPipeline would hang up and never ring the callee.
             logger.Warning(exception, "Playing the hold sound failed for call {CallId}; ringing over Nostr now.", call.CallId);
             return StageResult.Continue;
         }

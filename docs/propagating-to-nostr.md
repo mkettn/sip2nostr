@@ -83,6 +83,15 @@ additional handshake step before the incoming-call UI appears.
   "Noticing a callee that vanishes mid-call" below for what it does with
   each state.
 
+## Answering the SIP leg
+
+`NosCallStage` answers the SIP leg only once a real WebRTC answer comes
+back, so the caller hears ringback for as long as the callee's device rings,
+and a call the stage ends up declining is still unanswered when
+`VoicemailStage` gets it. The answer happens outside the signaling error
+handling: if answering fails after the callee has already picked up, the
+stage returns `Done` rather than giving voicemail a turn.
+
 ## Either side can end the call
 
 A call ends when either leg says so, and the legs learn about it
@@ -161,6 +170,11 @@ that would've been fine. So `ConnectionLossWatcher` debounces:
   transient blip to wait out.
 - The grace timer elapsing without a recovery also completes
   `WhenConnectionLost`.
+- **`closed`** is ignored: `NosCallStage` reaches it itself through
+  `pc.close()` on every ordinary teardown, so treating it as loss would make
+  every normal hangup look like one. **`new`/`connecting`** only occur
+  before a connection is established, which is before the watcher is
+  subscribed.
 
 When it fires, `NosCallStage` logs a warning (this is the one ending
 neither leg announced) and still makes a best-effort attempt to publish a
@@ -204,7 +218,11 @@ signature verifies, and a third key cannot decrypt the payload.
 
 `[nostr].bridge_nsec`/`target_npub`/`relays` are eagerly *parsed* at
 config load (`ConfigLoader`) whenever `[nostr].enabled` - a malformed
-value never becomes valid, so it fails startup outright. Relay
+value never becomes valid, so it fails startup outright, rather than only
+on the first inbound call that constructs a `NostrSignalingClient`. With
+Nostr disabled they are neither required nor validated (they are not
+`[TomlRequired]`): nothing reads them then, and the zero-Nostr local test
+path (`docs/receiving-calls.md`) shouldn't need even placeholder values. Relay
 *reachability* is a separate check, and a fatal one:
 `NostrSignalingClient.CheckConnectivityAsync`, awaited directly from
 `Program.cs` before SIP registration starts, throws if none of the

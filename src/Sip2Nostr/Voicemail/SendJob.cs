@@ -8,6 +8,4 @@ public abstract record SendJob(string CallId, string CallerNumber);
 // docs/voicemail.md for the exactly-one-job-per-call guarantee.
 public sealed record MissedCallNoticeJob(string CallerNumber, string CallId) : SendJob(CallId, CallerNumber);
 
-// Sent while HoldStage keeps a caller on hold, so target_npub sees who is
-// about to ring before the offer goes out.
 public sealed record HoldNoticeJob(string CallerNumber, string CallId, int DelaySeconds) : SendJob(CallId, CallerNumber);

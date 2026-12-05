@@ -80,18 +80,6 @@ public static class ConfigLoader
         ValidateLoggingLevel("console_level", config.Logging.ConsoleLevel);
         ValidateLoggingLevel("file_level", config.Logging.FileLevel);
 
-        // Every check in this block names a [voicemail] setting that's
-        // only ever read when voicemail itself is on: ring_timeout_seconds
-        // and max_recording_seconds by NosCallStage/VoicemailStage,
-        // opus_resampler_quality and recording_filename by
-        // VoicemailStage.SaveRecordingAsync, delivery by
-        // Program.CreateVoicemailDeliveryBackend, and
-        // transcription/blossom by whichever delivery backend that
-        // resolves to - none of them constructed with voicemail disabled.
-        // Gated the same way ValidateBridgeIdentity/ValidateTargetAndRelays
-        // below are gated on [nostr].enabled, so a stale or half-filled-in
-        // value in a disabled feature's section never blocks startup - only
-        // a value that's live and broken does.
         if (config.Voicemail.Enabled)
         {
             if (config.Voicemail.RingTimeoutSeconds <= 0)
@@ -136,11 +124,6 @@ public static class ConfigLoader
                     $"different calls can't overwrite each other. Got \"{config.Voicemail.RecordingFilename}\".");
             }
 
-            // VoicemailStage.SaveRecordingAsync joins this straight onto
-            // recordings_dir - a rooted template would silently discard
-            // recordings_dir entirely (Path.Combine's documented behavior),
-            // and a ".." segment could escape it, so both are rejected here
-            // rather than only ever naming something under recordings_dir.
             if (Path.IsPathRooted(config.Voicemail.RecordingFilename))
             {
                 throw new ConfigurationException(
@@ -214,23 +197,12 @@ public static class ConfigLoader
             }
         }
 
-        // bridge_nsec/target_npub/relays/dm_relays are never read at all
-        // when Nostr is disabled - NosCallStage/VoicemailSender aren't
-        // constructed, and Program.cs skips logging the bridge's npub too
-        // (see there) - so validating their format then would block the
-        // zero-Nostr local test path (docs/receiving-calls.md) over values
-        // that are never used.
         if (config.Nostr.Enabled)
         {
             ValidateBridgeIdentity(config);
             ValidateTargetAndRelays(config);
         }
 
-        // Same reasoning as above, the other way around: [sip].test_sound
-        // only matters to LocalTestAudioStage, which only exists when Nostr
-        // is disabled; [voicemail].greeting_sound only matters to
-        // VoicemailStage, which is only wired in when both Nostr and
-        // voicemail are enabled (see Program.cs).
         if (!config.Nostr.Enabled)
         {
             ValidateTestSoundFile(config);
@@ -247,7 +219,6 @@ public static class ConfigLoader
         }
     }
 
-    // Gated on HoldActive like the checks above: HoldStage is only wired in then.
     private static void ValidateHold(AppConfig config)
     {
         var hold = config.Hold;
@@ -283,12 +254,6 @@ public static class ConfigLoader
         }
     }
 
-    // Previously only parsed inside NostrSignalingClient, which
-    // NosCallStage constructs per-call (and, before that, as a side effect
-    // of Program.cs logging the bridge's npub) - so a malformed
-    // bridge_nsec went unnoticed until the first real inbound call. There's
-    // no way to fix a bad key by waiting, unlike a relay being briefly
-    // unreachable, so this fails fast here instead. See issue #26.
     private static void ValidateBridgeIdentity(AppConfig config)
     {
         if (string.IsNullOrWhiteSpace(config.Nostr.BridgeNsec))

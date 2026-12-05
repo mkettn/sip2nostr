@@ -7,18 +7,6 @@ using Sip2Nostr.Sip;
 
 namespace Sip2Nostr.Stages;
 
-// Rings the callee over Nostr/WebRTC signaling (NIP-17 DMs carrying SDP
-// offer/answer and ICE candidates - see NostrSignalingClient). The SIP
-// leg is only answered once a real WebRTC answer comes back, so the
-// caller hears ringback for as long as the callee's device is ringing. If
-// ringTimeoutSeconds is set and nobody answers within it, continues so
-// VoicemailStage gets a turn, leaving the call ringing for it to answer;
-// if unset, rings until the caller hangs up. A hangup from the callee
-// ends the call at either stage - continuing straight away if it arrives
-// while their device is still ringing, ending the SIP leg if it arrives
-// mid-call. The caller giving up first is
-// handled symmetrically: a Nostr hangup goes out so the callee's device
-// stops ringing too, the same as an explicit ring-timeout decline.
 public sealed class NosCallStage(
     NostrConfig nostrConfig,
     WebRtcConfig webRtcConfig,
@@ -106,13 +94,6 @@ public sealed class NosCallStage(
                     call.CallId);
                 StopBridging();
 
-                // Same reasoning as the two decision paths below: without
-                // this, a restart leaves NosCall believing a call it was
-                // never told about is still ringing. Best-effort like the
-                // others - what makes this land isn't the relay
-                // connection (still open here regardless) but whether the
-                // publish gets to finish before the process exits, which
-                // is CallPipeline.DrainAsync's job, not this method's.
                 if (!calleeHangup.IsCompleted)
                 {
                     await SendHangupSafeAsync(signaling, call.CallId, "sip2nostr shutting down");
@@ -195,12 +176,6 @@ public sealed class NosCallStage(
             return StageResult.Continue;
         }
 
-        // Answered here, not before the offer went out: the caller hears
-        // ringback for as long as the Nostr side is ringing, and a call
-        // this stage ends up declining is still unanswered when
-        // VoicemailStage gets it. Deliberately outside the try above - a
-        // failure to answer a call the callee has already picked up is not
-        // something voicemail should get a turn at.
         if (!await call.AnswerAsync())
         {
             logger.Warning(
@@ -212,14 +187,6 @@ public sealed class NosCallStage(
             return StageResult.Done;
         }
 
-        // Either leg can end a bridged call, and the SIP leg only learns
-        // about a Nostr-side hangup from the signaling event - closing the
-        // peer connection alone would leave the caller on a silent call.
-        // CallPipeline's own finally hangs the SIP leg up once this returns.
-        // connectionLossWatcher covers the third way this can end: the
-        // callee's device is simply gone (no internet, force-quit) and
-        // never gets to send a hangup at all - see
-        // docs/propagating-to-nostr.md.
         using var connectionLossWatcher = new ConnectionLossWatcher(TimeSpan.FromSeconds(webRtcConfig.ConnectionLossGraceSeconds));
         pc.onconnectionstatechange += connectionLossWatcher.OnStateChange;
 

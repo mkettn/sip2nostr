@@ -80,13 +80,6 @@ public sealed class ConnectionLossWatcher(TimeSpan grace) : IDisposable
                 case RTCPeerConnectionState.@new:
                 case RTCPeerConnectionState.connecting:
                 case RTCPeerConnectionState.closed:
-                    // "closed" is reached via NosCallStage's own
-                    // pc.close() during ordinary teardown, not a failure
-                    // signal - treating it as connection loss would make
-                    // every normal hangup look like one. "new"/
-                    // "connecting" only matter before a connection is
-                    // ever established, which is before this watcher is
-                    // even subscribed.
                     break;
             }
         }

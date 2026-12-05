@@ -6,14 +6,8 @@ using Sip2Nostr.Voicemail;
 
 namespace Sip2Nostr.Pipeline;
 
-// Built once from config, then run for every incoming call: each stage in
-// order until one is Done, then the call is hung up whatever happened. If
-// every stage continues, the call is left ringing until the caller gives
-// up. See docs/pipeline.md.
 public sealed class CallPipeline(IReadOnlyList<ICallStage> stages, ILogger logger)
 {
-    // SipCallSource carries one call at a time, so the latest call is the
-    // only one DrainAsync can have to wait for.
     private Task _current = Task.CompletedTask;
 
     public IReadOnlyList<ICallStage> Stages => stages;
@@ -30,8 +24,6 @@ public sealed class CallPipeline(IReadOnlyList<ICallStage> stages, ILogger logge
         var stages = new List<ICallStage>();
         if (config.HoldActive)
         {
-            // Only classifies (denyUnlisted: false) and stays quiet:
-            // SipCallSource's gate already logged this call's verdict.
             var holdGate = new CallerListGate(
                 [new ConfigCallerListProvider(config.CallerList, denyUnlisted: false, Serilog.Core.Logger.None)],
                 Serilog.Core.Logger.None);
@@ -59,8 +51,6 @@ public sealed class CallPipeline(IReadOnlyList<ICallStage> stages, ILogger logge
 
     public Task HandleAsync(Call call, CancellationToken ct) => _current = RunAsync(call, ct);
 
-    // Gives a call that's mid-hangup or mid-recording at shutdown up to
-    // grace to finish - see docs/propagating-to-nostr.md.
     public async Task DrainAsync(TimeSpan grace)
     {
         if (_current.IsCompleted)

@@ -67,10 +67,6 @@ public sealed class AudioDeliveryBackend(
         authTag.CopyTo(blob, ciphertext.Length);
         var blobHashHex = Convert.ToHexString(SHA256.HashData(blob)).ToLowerInvariant();
 
-        // Non-null here: a job only ever reaches this queue via
-        // VoicemailStage/NosCallStage, both only constructed when
-        // [nostr].enabled (see Program.cs) - the same condition
-        // ConfigLoader validated bridge_nsec under.
         var bridgeKeys = Keys.Parse(nostrConfig.BridgeNsec!);
 
         string? uploadedUrl = null;
