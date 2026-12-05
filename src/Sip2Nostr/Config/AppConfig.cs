@@ -53,8 +53,8 @@ public sealed class AppConfig
     [property: TomlPropertyName("hold")]
     public HoldConfig Hold { get; init; } = new();
 
-    // HoldStage is only in the Nostr pipeline (see CallPipeline.Build), so [hold] is
-    // inert with [nostr].enabled = false.
+    // HoldStage is only in the Nostr pipeline (see CallPipeline.Build), so
+    // [hold] is inert with [nostr].enabled = false.
     [property: TomlIgnore]
     public bool HoldActive => Nostr.Enabled && Hold.Enabled;
 }

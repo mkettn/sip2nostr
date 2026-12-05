@@ -20,9 +20,9 @@ from config runs each incoming call through its stages in order.
   one call at a time: it hands a call to the handler given to
   `StartAsync` and treats the line as busy until the returned task
   completes.
-- **`Call`** (`Pipeline/Call.cs`) is the source-agnostic handle a stage works
-  with: a call-id, the caller's number, an `ICallAudio`, a way to answer,
-  a way to hang up, and a task that completes when the call ends. A
+- **`Call`** (`Pipeline/Call.cs`) is the SIP-agnostic handle a stage
+  works with: a call-id, the caller's number, an `ICallAudio`, a way to
+  answer, a way to hang up, and a task that completes when the call ends. A
   `Call` arrives *ringing*: nothing is answered until a stage calls
   `AnswerAsync`, so a stage has to answer before it can bridge or record
   anything - see "Who answers, and when" below.
@@ -86,10 +86,10 @@ which is the point at which something is genuinely ready to take the
 call:
 
 - `HoldStage` answers a call it holds, before `NosCallStage` has rung
-  anything, so it can play the hold sound. It then declines, and the
+  anything, so it can play the hold sound. It then continues, and the
   later stages see a call that is already answered.
 - `NosCallStage` answers when a real WebRTC answer comes back over Nostr -
-  not when it sends the offer. A call it declines on ring timeout was
+  not when it sends the offer. A call it passes on at ring timeout was
   therefore never answered, and `VoicemailStage` inherits a call that's
   still ringing.
 - `VoicemailStage` answers immediately before playing the greeting/tone,
@@ -119,8 +119,9 @@ only applies to an established dialogue.
 
 `ICallAudio` relays `RtpAudioFrame`s - RTP payload bytes plus enough
 header (timestamp, marker bit, payload type) to resend unchanged - rather
-than decoded PCM samples. Both legs are RTP-shaped underneath (SIP's `RTPSession`, WebRTC's `RTCPeerConnection`, itself an
-`RTPSession` subclass), so relaying RTP frames directly keeps
+than decoded PCM samples. Both legs are RTP-shaped underneath (SIP's
+`RTPSession`, WebRTC's `RTCPeerConnection`, itself an `RTPSession`
+subclass), so relaying RTP frames directly keeps
 `NosCallStage`'s SIP↔WebRTC bridge a zero-cost raw relay: both legs are
 restricted to the same negotiated codec (`Call.AudioFormat`), so payloads
 forward byte-for-byte with no decode/re-encode step.

@@ -47,7 +47,7 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
 
     private Func<Call, Task> _onIncomingCall = _ => Task.CompletedTask;
 
-    // The line stays busy until the Task onIncomingCall returns for a call
+    // Treats the line as busy until the Task returned by onIncomingCall
     // completes.
     public async Task StartAsync(Func<Call, Task> onIncomingCall, CancellationToken ct)
     {

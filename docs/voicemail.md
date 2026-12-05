@@ -31,8 +31,8 @@ send path.
 The ring-timeout race lives in `NosCallStage` and the recording flow lives
 in `VoicemailStage` - two stages run in order on the same `Call` (see
 `docs/pipeline.md`), rather than one function doing both. The call is
-still ringing when `VoicemailStage` gets it: `NosCallStage` only answers on a real Nostr
-answer, so a caller who ends up at voicemail hears ringback right up to
+still ringing when `VoicemailStage` gets it: `NosCallStage` only answers
+on a real Nostr answer, so a caller who ends up at voicemail hears ringback right up to
 the moment the greeting starts.
 
 ```
@@ -42,7 +42,7 @@ the moment the greeting starts.
       │
       ▼
  NosCallStage.RunAsync
-      ├─ WebRTC offer sent over Nostr, same as today
+      ├─ WebRTC offer sent over Nostr
       │
       ▼
  Wait for: Nostr answer | callee declines/hangs up | ring_timeout_seconds
@@ -51,8 +51,9 @@ the moment the greeting starts.
       ├─ Nostr answers in time  → bridge audio, returns Done
       ├─ Caller hangs up first  → tear down, returns Done
       │
-      └─ Callee declined, timeout, or signaling failure → returns
-         Continue; CallPipeline runs the next stage, VoicemailStage:
+      └─ Callee declined, timeout, or signaling failure → NosCallStage
+         does steps 1-2 and returns Continue; CallPipeline then runs
+         VoicemailStage, which does steps 3-9:
            1. Close the WebRTC peer connection; the SIP leg's Call.Audio
               is reused directly - no new media session is created.
            2. Send a NIP-AC `hangup` over Nostr so a ringing device (e.g.
@@ -76,7 +77,7 @@ the moment the greeting starts.
               named per `recording_filename` (always - this is the
               durability point, independent of whatever happens to the
               send afterward).
-           7. Return true (handled) - CallPipeline's own `finally` calls
+           7. Return Done - CallPipeline's own `finally` calls
               `Call.HangupAsync` unconditionally once a stage is done, so
               VoicemailStage doesn't need to hang up the SIP call itself.
               This always runs even if step 6 threw (e.g. a bad
@@ -308,8 +309,8 @@ so there's no engine selection setting - just its own requirements:
     directly instead of building a second media session: a `SIPSorcery.Media.AudioExtrasSource`
     plays the greeting/tone, wired via `OnAudioSourceEncodedSample +=
     call.Audio.SendEncodedSample` (`ICallAudio.SendEncodedSample` exists
-    specifically to match that signature). `AudioExtrasSource` needs a real file to stream from,
-    so the sound-file path from
+    specifically to match that signature). `AudioExtrasSource` needs a
+    real file to stream from, so the sound-file path from
     `SoundFileResolver.Resolve` is opened directly (`File.OpenRead` +
     `SendAudioFromStream`) rather than loaded into a `short[]` first, and
     the no-greeting-configured case now uses `SetSource(SineWave)` instead

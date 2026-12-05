@@ -25,7 +25,7 @@ public class HoldStageTests
     }
 
     [Fact]
-    public async Task UnlistedCallerIsAnsweredNotifiedAndThenDeclined()
+    public async Task UnlistedCallerIsAnsweredNotifiedAndThenPassedOn()
     {
         var call = new CallPipelineTests.FakeCall("493000");
 
@@ -71,7 +71,7 @@ public class HoldStageTests
     }
 
     [Fact]
-    public async Task AnswerFailureDeclinesWithoutNotifying()
+    public async Task AnswerFailureContinuesWithoutNotifying()
     {
         Assert.Equal(StageResult.Continue, await HoldAsync(new HoldConfig { DelaySeconds = 1 }, new CallPipelineTests.FakeCall("493000", answers: false)));
 

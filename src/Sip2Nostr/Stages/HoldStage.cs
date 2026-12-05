@@ -9,12 +9,12 @@ using Sip2Nostr.Voicemail;
 
 namespace Sip2Nostr.Stages;
 
-// First on the Nostr pipeline when [hold] is enabled: answers a caller on
+// First in the Nostr pipeline when [hold] is enabled: answers a caller on
 // neither list (see docs/hold.md), notifies target_npub, plays the hold
-// sound, then declines so NosCallStage rings the callee. Answering here is
+// sound, then continues so NosCallStage rings the callee. Answering here is
 // the only way to play audio; NosCallStage's own AnswerAsync later sees the
-// same outcome (see Call.cs). Handles the call (true) only when the caller
-// is gone before the hold ends - there's nobody left to ring for.
+// same outcome (see Call.cs). Done only when the caller is gone before the
+// hold ends - there's nobody left to ring for.
 public sealed class HoldStage(
     HoldConfig holdConfig,
     CallerListGate callerListGate,

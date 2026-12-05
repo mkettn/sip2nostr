@@ -32,8 +32,8 @@ something is actually ready to take the call.
       ▼
  CallPipeline                — runs the Call through its stages
       │
-      ├─ [nostr].enabled = true  → NosCallStage, then VoicemailStage if
-      │    configured and the ring times out
+      ├─ [nostr].enabled = true  → HoldStage if configured, NosCallStage,
+      │    then VoicemailStage if configured and the ring times out
       │
       └─ [nostr].enabled = false → LocalTestAudioStage
            (verified: this doc)
@@ -101,8 +101,8 @@ something is actually ready to take the call.
      restricted to the same negotiated `Call.AudioFormat` as the SIP leg,
      wrapped in its own `RtpSessionCallAudio`, and bridges the two
      `ICallAudio` legs by forwarding RTP frames unchanged each way — a raw
-     relay, since both legs are forced onto the same codec. A `NostrSignalingClient` connects, an SDP offer
-     is generated from the `RTCPeerConnection` and gift-wrapped to
+     relay, since both legs are forced onto the same codec. A
+     `NostrSignalingClient` connects, an SDP offer is generated from the `RTCPeerConnection` and gift-wrapped to
      `target_npub`, and the call waits for a gift-wrapped SDP answer and
      ICE candidates back before completing the WebRTC side. See
      `docs/propagating-to-nostr.md` for the protocol.

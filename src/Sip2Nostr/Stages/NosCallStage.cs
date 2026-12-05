@@ -11,9 +11,9 @@ namespace Sip2Nostr.Stages;
 // offer/answer and ICE candidates - see NostrSignalingClient). The SIP
 // leg is only answered once a real WebRTC answer comes back, so the
 // caller hears ringback for as long as the callee's device is ringing. If
-// ringTimeoutSeconds is set and nobody answers within it, declines so
-// VoicemailStage gets a turn, leaving the call ringing for it to answer; if unset, rings until the caller hangs
-// up. A hangup from the callee ends the call at either stage - declining
+// ringTimeoutSeconds is set and nobody answers within it, continues so
+// VoicemailStage gets a turn, leaving the call ringing for it to answer;
+// if unset, rings until the caller hangs up. A hangup from the callee ends the call at either stage - declining
 // straight away if it arrives while their device is still ringing, ending
 // the SIP leg if it arrives mid-call. The caller giving up first is
 // handled symmetrically: a Nostr hangup goes out so the callee's device
