@@ -31,8 +31,8 @@ instead of rejected (see `docs/caller-allowlist.md`).
 
 A caller who hangs up during the hold ends the call without ringing you.
 The hold DM is a heads-up on top of voicemail's one DM per missed call
-(`docs/voicemail.md`), so a missed call still gets its own notice. If the
-sound can't be played, the call goes straight to the Nostr ring.
+(`docs/voicemail.md`). If the sound can't be played, the call goes straight
+to the Nostr ring.
 
 ## The delay
 
@@ -43,5 +43,4 @@ sound can't be played, the call goes straight to the Nostr ring.
 | set | unset | `delay_seconds` of silence |
 | unset | unset | Startup error |
 
-Both are capped at 120 seconds. `sound` is checked at startup like the
-other sound files (`docs/sound-files.md`).
+Capped at 120 seconds; `sound` is checked at startup (`docs/sound-files.md`).

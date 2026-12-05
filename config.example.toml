@@ -88,8 +88,7 @@ whitelist = []
 [hold]
 # Callers on neither [callerlist] list are answered and kept on the line
 # while target_npub is notified, then your phone rings. With a non-empty
-# whitelist they are held instead of rejected. Needs [nostr].enabled.
-# See docs/hold.md.
+# whitelist they are held, not rejected. Needs [nostr]. See docs/hold.md.
 enabled = false
 # Played during the hold (formats: docs/sound-files.md).
 # sound = "sounds/hold.opus"

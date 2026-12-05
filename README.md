@@ -42,8 +42,8 @@ sudo nano /var/local/lib/sip2nostr/config.toml
 sudo systemctl enable --now sip2nostr
 ```
 
-See `docs/` for the caller allow/deny-list, call hold, voicemail
-fallback, and sound-file format.
+See `docs/` for the caller allow/deny-list, voicemail fallback, and
+sound-file format.
 
 ## Voicemail recordings on a shared volume
 

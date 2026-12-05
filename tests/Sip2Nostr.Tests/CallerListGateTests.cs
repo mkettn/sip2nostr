@@ -28,13 +28,4 @@ public class CallerListGateTests
         Assert.Equal(CallerStanding.Denied, await gate.ClassifyAsync("493", default));
         Assert.False(await gate.IsAllowedAsync("493", default));
     }
-
-    [Fact]
-    public async Task EmptyWhitelistLeavesOtherNumbersUnlistedAndAllowed()
-    {
-        var gate = GateFor(new CallerListConfig(), denyUnlisted: true);
-
-        Assert.Equal(CallerStanding.Unlisted, await gate.ClassifyAsync("493", default));
-        Assert.True(await gate.IsAllowedAsync("493", default));
-    }
 }

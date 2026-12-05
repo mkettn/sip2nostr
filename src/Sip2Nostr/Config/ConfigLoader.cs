@@ -276,7 +276,7 @@ public static class ConfigLoader
 
         // Without delay_seconds the sound's own length is the delay, so it
         // gets the same ceiling.
-        var length = HoldDelay.OfSoundFile(resolvedPath!).TotalSeconds;
+        var length = HoldConfig.SoundLength(resolvedPath!).TotalSeconds;
         if (hold.DelaySeconds is null && (length <= 0 || length > HoldConfig.MaxDelaySeconds))
         {
             throw new ConfigurationException(

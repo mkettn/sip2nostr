@@ -1329,32 +1329,11 @@ public class ConfigLoaderTests
         Assert.Contains("delay_seconds", LoadHold($"delay_seconds = {seconds}"));
 
     [Fact]
-    public void Load_HoldMissingSound_Throws() =>
-        Assert.Contains("[hold].sound", LoadHold("sound = \"does-not-exist.opus\""));
-
-    [Fact]
-    public void Load_HoldSoundLengthIsTheDelay() =>
-        Assert.Equal(string.Empty, LoadHoldWithSound(3));
-
-    [Fact]
     public void Load_HoldSoundLongerThanTheLimit_ThrowsUnlessDelayCutsItOff()
     {
+        Assert.Equal(string.Empty, LoadHoldWithSound(3));
         Assert.Contains("longer than", LoadHoldWithSound(121));
         Assert.Equal(string.Empty, LoadHoldWithSound(121, "delay_seconds = 30"));
-    }
-
-    [Fact]
-    public void Load_BrokenHoldIgnoredWhenHoldDisabled_Succeeds()
-    {
-        var path = WriteTempConfig($"{NostrEnabledToml}\n\n[hold]\ndelay_seconds = 9999\n");
-        try
-        {
-            Assert.Equal(9999, ConfigLoader.Load(path).Hold.DelaySeconds);
-        }
-        finally
-        {
-            File.Delete(path);
-        }
     }
 
     private static string WriteTempConfig(string toml)

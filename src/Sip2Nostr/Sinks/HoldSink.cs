@@ -10,14 +10,11 @@ using Sip2Nostr.Voicemail;
 namespace Sip2Nostr.Sinks;
 
 // First in the Nostr chain when [hold] is enabled: answers a caller on
-// neither list (see docs/hold.md), tells target_npub about the call over Nostr,
-// plays the hold sound for the configured delay, then declines so
-// NosCallSink rings the callee. The call is answered here rather than left
-// ringing because the caller can only be played audio on an answered call;
-// NosCallSink's own AnswerAsync later just sees the same, already-answered
-// outcome (see Call.cs). Handles the call itself (true) only when the
-// caller is gone before the hold finishes - there's nobody left to ring
-// the callee for.
+// neither list (see docs/hold.md), notifies target_npub, plays the hold
+// sound, then declines so NosCallSink rings the callee. Answering here is
+// the only way to play audio; NosCallSink's own AnswerAsync later sees the
+// same outcome (see Call.cs). Handles the call (true) only when the caller
+// is gone before the hold ends - there's nobody left to ring for.
 public sealed class HoldSink(
     HoldConfig holdConfig,
     CallerListGate callerListGate,
@@ -32,18 +29,25 @@ public sealed class HoldSink(
             return false;
         }
 
-        var (soundPath, delay) = PlanHold();
+        // ConfigLoader already proved the sound resolves, but a decoded
+        // Opus is cached under the temp dir and can be cleaned up since
+        // startup. A fixed delay then degrades to silence; without one the
+        // hold has no length, so it's skipped.
+        var soundPath = string.IsNullOrWhiteSpace(holdConfig.Sound)
+            ? null
+            : SoundFileResolver.Resolve(holdConfig.Sound, configDirectory, logger);
+        var delay = holdConfig.DelaySeconds is int seconds
+            ? TimeSpan.FromSeconds(seconds)
+            : soundPath is null ? TimeSpan.Zero : HoldConfig.SoundLength(soundPath);
         if (delay <= TimeSpan.Zero)
         {
-            logger.Warning("Nothing to hold call {CallId} with (no usable sound and no delay_seconds); not holding.", call.CallId);
+            logger.Warning("Call {CallId} not held: no usable sound and no delay_seconds.", call.CallId);
             return false;
         }
 
         if (!await call.AnswerAsync())
         {
-            logger.Information("Caller {CallerNumber} was gone before call {CallId} could be held.", call.CallerNumber, call.CallId);
-            enqueueNotice(new MissedCallNoticeJob(call.CallerNumber, call.CallId));
-            return true;
+            return CallerGone(call, "before it could be held");
         }
 
         logger.Information("Holding call {CallId} from {CallerNumber} for {DelaySeconds:F1}s.", call.CallId, call.CallerNumber, delay.TotalSeconds);
@@ -55,64 +59,34 @@ public sealed class HoldSink(
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // The caller is already answered, so letting this reach CallHub
-            // would hang them up and the callee would never be rung.
+            // Already answered: letting this reach CallHub would hang the
+            // caller up and the callee would never be rung.
             logger.Warning(exception, "Playing the hold sound failed for call {CallId}; ringing over Nostr now.", call.CallId);
             return false;
         }
 
-        // Checked before WhenRemoteHungUp: SipCallSource completes that on
-        // shutdown too - see docs/voicemail.md.
+        // Before WhenRemoteHungUp: SipCallSource completes that on shutdown
+        // too - see docs/voicemail.md.
         if (ct.IsCancellationRequested)
         {
-            logger.Information("Stopped holding call {CallId} because shutdown was requested.", call.CallId);
             return true;
         }
 
-        if (call.WhenRemoteHungUp.IsCompleted)
-        {
-            logger.Information("Caller {CallerNumber} hung up while call {CallId} was on hold.", call.CallerNumber, call.CallId);
-            enqueueNotice(new MissedCallNoticeJob(call.CallerNumber, call.CallId));
-            return true;
-        }
-
-        logger.Information("Hold for call {CallId} is over; ringing over Nostr.", call.CallId);
-        return false;
+        return call.WhenRemoteHungUp.IsCompleted && CallerGone(call, "during the hold");
     }
 
-    // ConfigLoader already proved the sound resolves, but a decoded Opus is
-    // cached under the temp dir and can be cleaned up since startup. A
-    // fixed delay then degrades to silence; without one the hold has no
-    // length (zero delay), so it's skipped.
-    private (string? SoundPath, TimeSpan Delay) PlanHold()
+    private bool CallerGone(Call call, string when)
     {
-        string? soundPath = null;
-        try
-        {
-            if (!string.IsNullOrWhiteSpace(holdConfig.Sound))
-            {
-                soundPath = SoundFileResolver.Resolve(holdConfig.Sound, configDirectory, logger);
-            }
-
-            if (holdConfig.DelaySeconds is int seconds)
-            {
-                return (soundPath, TimeSpan.FromSeconds(seconds));
-            }
-
-            return soundPath is null ? (null, TimeSpan.Zero) : (soundPath, HoldDelay.OfSoundFile(soundPath));
-        }
-        catch (IOException exception)
-        {
-            logger.Warning(exception, "Hold sound {Sound} could not be read.", holdConfig.Sound);
-            return (null, holdConfig.DelaySeconds is int seconds ? TimeSpan.FromSeconds(seconds) : TimeSpan.Zero);
-        }
+        logger.Information("Caller {CallerNumber} of call {CallId} was gone {When}.", call.CallerNumber, call.CallId, when);
+        enqueueNotice(new MissedCallNoticeJob(call.CallerNumber, call.CallId));
+        return true;
     }
 
     private async Task HoldAsync(Call call, string? soundPath, TimeSpan delay, CancellationToken ct)
     {
-        // Linked rather than ct itself so the "stop waiting" task below
-        // can be released when the hold ends, instead of leaving a
-        // registration on the process-lifetime token for every call.
+        // Linked so the "stop waiting" task can be released when the hold
+        // ends, instead of leaving a registration on the process-lifetime
+        // token for every call.
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Stream? stream = null;
         var source = new AudioExtrasSource(new AudioEncoder(), new AudioSourceOptions { AudioSource = AudioSourcesEnum.Silence });
