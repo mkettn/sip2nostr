@@ -5,15 +5,6 @@ using Sip2Nostr.Sip;
 
 namespace Sip2Nostr.Shared;
 
-// Resolves a configured sound path (relative to the config file's
-// directory unless rooted) to a playable raw 8 kHz mono 16-bit PCM file,
-// decoding Opus in-process via OpusCodec and caching the result if
-// needed. Stereo Opus decodes fine too (OpusCodec.Decode downmixes it via
-// a mono decoder) - not what's recommended/tested (see
-// docs/sound-files.md), but not rejected either; nothing here actually
-// inspects channel count, only the .opus extension. Shared by
-// [sip].test_sound (LocalTestAudioSink) and [voicemail].greeting_sound
-// (VoicemailSink) - see docs/voicemail.md.
 public static class SoundFileResolver
 {
     private const int PlaybackSampleRate = 8000;

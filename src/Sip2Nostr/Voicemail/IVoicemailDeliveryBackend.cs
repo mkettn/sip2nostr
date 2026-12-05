@@ -7,11 +7,6 @@ namespace Sip2Nostr.Voicemail;
 // docs/voicemail.md.
 public interface IVoicemailDeliveryBackend : IAsyncDisposable
 {
-    // Whether BuildContentAsync needs VoicemailAudioJob.Samples (the raw
-    // recorded PCM) rather than just the saved Opus file at OpusPath.
-    // VoicemailSink asks this - instead of re-deriving the same answer
-    // from [voicemail].delivery itself - to decide whether to carry PCM
-    // in the job at all.
     bool RequiresPcm { get; }
 
     // Kind says whether Content/Tags describe a kind 14 private-message

@@ -3,30 +3,24 @@ using SIPSorcery.Media;
 using SIPSorceryMedia.Abstractions;
 using Sip2Nostr.CallerList;
 using Sip2Nostr.Config;
-using Sip2Nostr.Hub;
+using Sip2Nostr.Pipeline;
 using Sip2Nostr.Shared;
 using Sip2Nostr.Voicemail;
 
-namespace Sip2Nostr.Sinks;
+namespace Sip2Nostr.Stages;
 
-// First in the Nostr chain when [hold] is enabled: answers a caller on
-// neither list (see docs/hold.md), notifies target_npub, plays the hold
-// sound, then declines so NosCallSink rings the callee. Answering here is
-// the only way to play audio; NosCallSink's own AnswerAsync later sees the
-// same outcome (see Call.cs). Handles the call (true) only when the caller
-// is gone before the hold ends - there's nobody left to ring for.
-public sealed class HoldSink(
+public sealed class HoldStage(
     HoldConfig holdConfig,
     CallerListGate callerListGate,
     Action<SendJob> enqueueNotice,
     string configDirectory,
-    ILogger logger) : ICallSink
+    ILogger logger) : ICallStage
 {
-    public async Task<bool> TryHandleAsync(Call call, CancellationToken ct)
+    public async Task<StageResult> RunAsync(Call call, CancellationToken ct)
     {
         if (await callerListGate.ClassifyAsync(call.CallerNumber, ct) != CallerStanding.Unlisted)
         {
-            return false;
+            return StageResult.Continue;
         }
 
         // The decoded-Opus cache under the temp dir can vanish after
@@ -41,16 +35,13 @@ public sealed class HoldSink(
         if (delay <= TimeSpan.Zero)
         {
             logger.Warning("Call {CallId} not held: no usable sound and no delay_seconds.", call.CallId);
-            return false;
+            return StageResult.Continue;
         }
 
         if (!await call.AnswerAsync())
         {
-            // Can't be answered at all (caller gone, or the source failed):
-            // NosCallSink's own AnswerAsync sees the same outcome and ends
-            // the call properly.
             logger.Information("Call {CallId} could not be answered for the hold.", call.CallId);
-            return false;
+            return StageResult.Continue;
         }
 
         logger.Information("Holding call {CallId} from {CallerNumber} for {DelaySeconds:F1}s.", call.CallId, call.CallerNumber, delay.TotalSeconds);
@@ -62,25 +53,24 @@ public sealed class HoldSink(
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // Already answered: CallHub would hang up and never ring the callee.
             logger.Warning(exception, "Playing the hold sound failed for call {CallId}; ringing over Nostr now.", call.CallId);
-            return false;
+            return StageResult.Continue;
         }
 
         // Before WhenRemoteHungUp, which shutdown completes too.
         if (ct.IsCancellationRequested)
         {
-            return true;
+            return StageResult.Done;
         }
 
         if (!call.WhenRemoteHungUp.IsCompleted)
         {
-            return false;
+            return StageResult.Continue;
         }
 
         logger.Information("Caller {CallerNumber} hung up while call {CallId} was on hold.", call.CallerNumber, call.CallId);
         enqueueNotice(new MissedCallNoticeJob(call.CallerNumber, call.CallId));
-        return true;
+        return StageResult.Done;
     }
 
     private async Task HoldAsync(Call call, string? soundPath, TimeSpan delay, CancellationToken ct)

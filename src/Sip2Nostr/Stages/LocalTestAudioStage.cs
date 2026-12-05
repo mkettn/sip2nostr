@@ -1,10 +1,10 @@
 using Serilog;
 using SIPSorcery.Media;
 using SIPSorceryMedia.Abstractions;
-using Sip2Nostr.Hub;
+using Sip2Nostr.Pipeline;
 using Sip2Nostr.Shared;
 
-namespace Sip2Nostr.Sinks;
+namespace Sip2Nostr.Stages;
 
 // Local-only fallback for [nostr].enabled = false (dev/testing without a
 // Nostr relay): answers straight away - there's no ring/answer decision
@@ -12,17 +12,17 @@ namespace Sip2Nostr.Sinks;
 // configured) on loop until the caller hangs up, via SIPSorcery's own
 // AudioExtrasSource wired into Call.Audio.SendEncodedSample. Never
 // records or forwards anywhere.
-public sealed class LocalTestAudioSink(
+public sealed class LocalTestAudioStage(
     string? testSound,
     string configDirectory,
-    ILogger logger) : ICallSink
+    ILogger logger) : ICallStage
 {
-    public async Task<bool> TryHandleAsync(Call call, CancellationToken ct)
+    public async Task<StageResult> RunAsync(Call call, CancellationToken ct)
     {
         if (!await call.AnswerAsync())
         {
             logger.Information("Call {CallId} was gone before test audio could start.", call.CallId);
-            return true;
+            return StageResult.Done;
         }
 
         var testAudioSource = new AudioExtrasSource(new AudioEncoder(), new AudioSourceOptions { AudioSource = AudioSourcesEnum.Silence });
@@ -40,7 +40,7 @@ public sealed class LocalTestAudioSink(
             await testAudioSource.CloseAudio();
         }
 
-        return true;
+        return StageResult.Done;
     }
 
     private void ConfigureTestAudioSource(AudioExtrasSource testAudioSource)

@@ -1,12 +1,8 @@
 using SIPSorcery.Net;
-using Sip2Nostr.Hub;
+using Sip2Nostr.Pipeline;
 
 namespace Sip2Nostr.Sip;
 
-// Adapts a SIP RTPSession to ICallAudio by relaying its RTP audio payloads
-// unchanged - no decode/encode. sipsorcery's RTCPeerConnection is itself
-// an RTPSession subclass, so this also works for the WebRTC leg
-// (see NosCallSink).
 public sealed class RtpSessionCallAudio : ICallAudio
 {
     private readonly RTPSession session;

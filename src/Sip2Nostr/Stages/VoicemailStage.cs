@@ -2,32 +2,23 @@ using Serilog;
 using SIPSorcery.Media;
 using SIPSorceryMedia.Abstractions;
 using Sip2Nostr.Config;
-using Sip2Nostr.Hub;
+using Sip2Nostr.Pipeline;
 using Sip2Nostr.Shared;
 using Sip2Nostr.Sip;
 using Sip2Nostr.Voicemail;
 
-namespace Sip2Nostr.Sinks;
+namespace Sip2Nostr.Stages;
 
-// Answering-machine fallback: answers the still-ringing call, plays a
-// greeting (or a short tone if none is configured), records the caller,
-// and enqueues it for delivery over Nostr. Always handles the call it's
-// offered - see docs/voicemail.md for the full flow and the
-// exactly-one-job guarantee. Answering is this sink's own call to make
-// (see Call.cs): the caller keeps ringing until the greeting is about to
-// play, not from the moment NosCallSink gave up. The hub only ever
-// exchanges RTP frames (see RtpAudioFrame), so this sink decodes recorded
-// audio against Call.AudioFormat itself, and plays the greeting/tone via
-// SIPSorcery's own AudioExtrasSource wired into Call.Audio.SendEncodedSample
-// rather than reimplementing RTP pacing/framing.
-public sealed class VoicemailSink(
+public sealed class VoicemailStage(
     VoicemailConfig voicemailConfig,
     VoicemailSender voicemailSender,
     bool deliveryRequiresPcm,
     string configDirectory,
-    ILogger logger) : ICallSink
+    ILogger logger) : ICallStage
 {
-    public async Task<bool> TryHandleAsync(Call call, CancellationToken ct)
+    private const int OpusBitrateBps = 8000;
+
+    public async Task<StageResult> RunAsync(Call call, CancellationToken ct)
     {
         try
         {
@@ -41,7 +32,7 @@ public sealed class VoicemailSink(
             voicemailSender.Enqueue(new MissedCallNoticeJob(call.CallerNumber, call.CallId));
         }
 
-        return true;
+        return StageResult.Done;
     }
 
     private async Task RunVoicemailAsync(Call call, CancellationToken ct)
@@ -172,7 +163,7 @@ public sealed class VoicemailSink(
 
     private async Task<string> SaveRecordingAsync(short[] samples, int sampleRate, string callId, string callerNumber)
     {
-        var opusBytes = OpusCodec.Encode(samples, sampleRate, VoicemailBudget.OpusBitrateBps, voicemailConfig.OpusResamplerQuality);
+        var opusBytes = OpusCodec.Encode(samples, sampleRate, OpusBitrateBps, voicemailConfig.OpusResamplerQuality);
         var recordingsDir = Path.IsPathRooted(voicemailConfig.RecordingsDir)
             ? voicemailConfig.RecordingsDir
             : Path.GetFullPath(Path.Combine(configDirectory, voicemailConfig.RecordingsDir));

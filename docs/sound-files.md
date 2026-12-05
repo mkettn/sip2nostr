@@ -1,8 +1,8 @@
 # Configuring Sound Files
 
-This covers `[sip].test_sound` (looped test audio, `LocalTestAudioSink`),
-`[voicemail].greeting_sound` (the voicemail greeting, `VoicemailSink`) and
-`[hold].sound` (the call hold sound, `HoldSink`) - all configured sound
+This covers `[sip].test_sound` (looped test audio, `LocalTestAudioStage`),
+`[voicemail].greeting_sound` (the voicemail greeting, `VoicemailStage`) and
+`[hold].sound` (the call hold sound, `HoldStage`) - all configured sound
 files, resolved the same way by `Shared/SoundFileResolver.cs`. sip2nostr has no external-process
 dependency (see issue #17): there's no `ffmpeg` or any other converter
 running in the background, so a configured sound file has to already be
@@ -99,7 +99,7 @@ A configured (non-empty) `[sip].test_sound`, `[voicemail].greeting_sound` or
 that doesn't exist, isn't `.pcm`/`.raw`/`.s16le`/`.opus`, or fails to
 decode (wrong codec, corrupt, etc.) is a **startup error**: `ConfigLoader`
 eagerly resolves every configured sound file via the same
-`SoundFileResolver` the sinks use, and refuses to start if any of them come
+`SoundFileResolver` the stages use, and refuses to start if any of them come
 back unusable. The failure reason - missing file, unsupported
 extension, decode failure - is embedded directly in that startup error, not
 just logged separately: `ConfigLoader` runs before the "real" (run-file)
@@ -122,11 +122,11 @@ for `[sip].test_sound`, a short tone before recording for
 `[voicemail].greeting_sound`), unrelated to the fail-fast check above,
 which only ever fires for a value that's actually set but broken.
 
-This check only runs for the sink that would actually play the file:
-`[sip].test_sound` only when `[nostr].enabled = false` (`LocalTestAudioSink`
+This check only runs for the stage that would actually play the file:
+`[sip].test_sound` only when `[nostr].enabled = false` (`LocalTestAudioStage`
 is the only reader), `[voicemail].greeting_sound` only when `[nostr]` *and*
-`[voicemail]` are both enabled (`VoicemailSink`'s the only reader) - see
-`Program.cs`'s sink wiring. A broken `test_sound`/`greeting_sound` left over
+`[voicemail]` are both enabled (`VoicemailStage`'s the only reader) - see
+`CallPipeline.Build`. A broken `test_sound`/`greeting_sound` left over
 from switching modes doesn't block startup in a mode where it's never
 read.
 

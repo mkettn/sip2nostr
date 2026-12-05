@@ -53,8 +53,6 @@ public sealed class AppConfig
     [property: TomlPropertyName("hold")]
     public HoldConfig Hold { get; init; } = new();
 
-    // HoldSink only exists in the Nostr sink chain (see Program.cs), so
-    // [hold] is inert with [nostr].enabled = false.
     [property: TomlIgnore]
     public bool HoldActive => Nostr.Enabled && Hold.Enabled;
 }
@@ -76,7 +74,6 @@ public sealed class SipConfig
     [property: TomlPropertyName("contact_host")]
     public string? ContactHost { get; init; }
 
-    // Only played by LocalTestAudioSink, i.e. with [nostr].enabled = false.
     [property: TomlPropertyName("test_sound")]
     public string? TestSound { get; init; }
 }
@@ -104,14 +101,6 @@ public sealed class NostrConfig
     [property: TomlPropertyName("enabled")]
     public bool Enabled { get; init; } = true;
 
-    // Deliberately NOT [TomlRequired]/required, unlike [sip]
-    // above: these three are only needed when enabled is true (NosCallSink
-    // isn't even constructed otherwise - see Program.cs), so a config that
-    // disables Nostr shouldn't have to provide them at all - not even a
-    // placeholder. ConfigLoader.ValidateBridgeIdentity/ValidateTargetAndRelays
-    // (both gated on Enabled) are what actually enforce "required when
-    // Nostr is on," including rejecting these when left at their empty
-    // defaults.
     [property: TomlPropertyName("relays")]
     public List<string> Relays { get; init; } = [];
 
@@ -130,11 +119,6 @@ public sealed class WebRtcConfig
     [property: TomlPropertyName("turn_server")]
     public string? TurnServer { get; init; }
 
-    // How long a bridged call's WebRTC connection can sit in
-    // "disconnected" before NosCallSink's ConnectionLossWatcher gives up
-    // on it recovering - long enough to ride out a brief network blip,
-    // short enough that a caller isn't stuck on dead air for minutes. See
-    // docs/propagating-to-nostr.md.
     [property: TomlPropertyName("connection_loss_grace_seconds")]
     public int ConnectionLossGraceSeconds { get; init; } = 15;
 }
@@ -205,8 +189,6 @@ public sealed class CallerListConfig
     public List<string> Whitelist { get; init; } = [];
 }
 
-// Holds callers on neither [callerlist] list before NosCallSink rings the
-// callee - see docs/hold.md. Opt-in (disabled by default).
 public sealed class HoldConfig
 {
     public const int MaxDelaySeconds = 120;
@@ -239,21 +221,14 @@ public sealed class VoicemailConfig
     [property: TomlPropertyName("ring_timeout_seconds")]
     public int RingTimeoutSeconds { get; init; } = 20;
 
-    // Neither delivery mode inlines the recording in the DM itself
-    // ("text" sends a transcript, "audio" sends a Blossom upload's URL -
-    // see docs/voicemail.md), so this isn't a size budget - just a
-    // sanity limit on how much PCM VoicemailSink buffers in memory while
-    // recording. ConfigLoader caps it at
-    // VoicemailBudget.MaxRecordingSecondsCeiling so it can't itself
-    // become unbounded.
     [property: TomlPropertyName("max_recording_seconds")]
-    public int MaxRecordingSeconds { get; init; } = Sip2Nostr.Shared.VoicemailBudget.MaxRecordingSeconds;
+    public int MaxRecordingSeconds { get; init; } = 600;
 
     // Passed to Concentus.Oggfile.OpusOggWriteStream's resamplerQuality
     // parameter when encoding a recording - ConfigLoader rejects anything
     // outside Concentus' own 0-10 range.
     [property: TomlPropertyName("opus_resampler_quality")]
-    public int OpusResamplerQuality { get; init; } = Sip2Nostr.Shared.VoicemailBudget.OpusResamplerQuality;
+    public int OpusResamplerQuality { get; init; } = 5;
 
     // Optional. Same format rules as [sip].test_sound: raw 8 kHz 16-bit PCM
     // works directly, mono Opus (.opus) is decoded in-process. Falls back

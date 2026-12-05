@@ -20,8 +20,8 @@ was wrong.
 
 ## Re-derive size budgets
 
-`src/Sip2Nostr/Shared/VoicemailBudget.cs` encodes a NIP-44 derivation. When a
-change touches those constants, recompute rather than trusting the comment.
+`MaxTranscriptBytes` in `src/Sip2Nostr/Voicemail/TranscribedTextDeliveryBackend.cs`
+encodes a NIP-44 derivation. When a change touches it, recompute rather than trusting the comment.
 The `calc_padded_len` bucketing step is the one that gets skipped, and it has
 put a doc off by ~60% before.
 

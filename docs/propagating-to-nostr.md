@@ -75,13 +75,22 @@ additional handshake step before the incoming-call UI appears.
   call now tears down a live one). An event with no `call-id` tag at all is
   still accepted: only a mismatch is evidence it belongs elsewhere.
 - `Sip/SipCallSource.cs` — mints one `Guid.NewGuid()` call-id per inbound
-  call (`Call.CallId`). `Sinks/NosCallSink.cs` passes it into
+  call (`Call.CallId`). `Stages/NosCallStage.cs` passes it into
   `NostrSignalingClient`.
-- `Sinks/ConnectionLossWatcher.cs` — a small, independently-testable class
+- `Stages/ConnectionLossWatcher.cs` — a small, independently-testable class
   (no Nostr/SIP dependencies of its own) that debounces
   `RTCPeerConnectionState` into a single `WhenConnectionLost` task; see
   "Noticing a callee that vanishes mid-call" below for what it does with
   each state.
+
+## Answering the SIP leg
+
+`NosCallStage` answers the SIP leg only once a real WebRTC answer comes
+back, so the caller hears ringback for as long as the callee's device rings,
+and a call the stage ends up declining is still unanswered when
+`VoicemailStage` gets it. The answer happens outside the signaling error
+handling: if answering fails after the callee has already picked up, the
+stage returns `Done` rather than giving voicemail a turn.
 
 ## Either side can end the call
 
@@ -92,12 +101,12 @@ Nostr leg's arrives as a NIP-AC `hangup` (or a `reject`, if the callee
 never answered) and completes `NostrSignalingClient.WhenCalleeHungUp`.
 Once bridged, a third possibility is watched too: the WebRTC leg itself
 going quiet with no signaling from either side, via
-`ConnectionLossWatcher` (below). `NosCallSink` races all of these, at
+`ConnectionLossWatcher` (below). `NosCallStage` races all of these, at
 whichever stage of a call applies:
 
 - **While the callee's device is ringing:** a `hangup`/`reject` declines the
   call immediately rather than waiting out `ring_timeout_seconds`, so a
-  declined call reaches `VoicemailSink` (or ends) straight away. sip2nostr
+  declined call reaches `VoicemailStage` (or ends) straight away. sip2nostr
   doesn't send its own `hangup` back in that case — a device that just
   hung up doesn't need telling to stop ringing.
 - **The caller gives up first, while the callee's device is still
@@ -118,7 +127,7 @@ whichever stage of a call applies:
   point) but whether the publish gets to finish before the process exits —
   see "Cancellation without a join" below for how that's bounded.
 - **Once audio is bridged, and the callee ends it:** a `hangup` tears the
-  bridge down and returns, which is what makes `CallHub`'s own `finally`
+  bridge down and returns, which is what makes `CallPipeline`'s own `finally`
   hang the SIP leg up with a `BYE`. Without this the caller is left on a
   silent, still-connected call.
 - **Once audio is bridged, and the caller ends it:** the same hangup goes
@@ -131,8 +140,8 @@ whichever stage of a call applies:
 
 A callee whose device force-quits or loses its network entirely can't
 publish a `hangup` — there's nothing to react to. Once bridged,
-`NosCallSink` subscribes `RTCPeerConnection.onconnectionstatechange` to a
-`Sinks/ConnectionLossWatcher.cs` instance, then immediately primes it with
+`NosCallStage` subscribes `RTCPeerConnection.onconnectionstatechange` to a
+`Stages/ConnectionLossWatcher.cs` instance, then immediately primes it with
 `pc.connectionState` — `onconnectionstatechange` only fires on a
 transition, and `call.AnswerAsync()` just before this is a SIP round-trip,
 long enough for ICE to have already reached `failed` before anything was
@@ -161,8 +170,13 @@ that would've been fine. So `ConnectionLossWatcher` debounces:
   transient blip to wait out.
 - The grace timer elapsing without a recovery also completes
   `WhenConnectionLost`.
+- **`closed`** is ignored: `NosCallStage` reaches it itself through
+  `pc.close()` on every ordinary teardown, so treating it as loss would make
+  every normal hangup look like one. **`new`/`connecting`** only occur
+  before a connection is established, which is before the watcher is
+  subscribed.
 
-When it fires, `NosCallSink` logs a warning (this is the one ending
+When it fires, `NosCallStage` logs a warning (this is the one ending
 neither leg announced) and still makes a best-effort attempt to publish a
 `hangup` over Nostr — the WebRTC media path being unreachable doesn't
 necessarily mean the Nostr relay connection is too; a TURN-specific
@@ -175,20 +189,20 @@ Sending a hangup is only as reliable as the time it's given to run.
 (`_ = HandleIncomingCallSafeAsync(...)`) — necessarily, since a SIP event
 handler has to return promptly — and nothing downstream re-joins it:
 `AcceptAndRouteCallAsync` awaits the call handler properly, which is
-`CallHub.HandleAsync`, which awaits each sink in turn. So the
-whole call, from ringing through whichever sink handles it through this
-sink's own shutdown-path hangup, hangs off that one discarded task -
+`CallPipeline.HandleAsync`, which awaits each stage in turn. So the
+whole call, from ringing through whichever stage handles it through this
+stage's own shutdown-path hangup, hangs off that one discarded task -
 `Program.cs`'s `cts.Cancel()` tells it to stop via the shared
 `CancellationToken`, then proceeds straight to tearing down `source` and
 `voicemailSender` and flushing the log, whether or not that task has
 actually finished.
 
-`CallHub.DrainAsync(TimeSpan grace)` closes that gap: `HandleAsync` keeps
+`CallPipeline.DrainAsync(TimeSpan grace)` closes that gap: `HandleAsync` keeps
 the task of the current call (there's only ever one at a time), and
 `Program.cs` calls `DrainAsync` right after its own shutdown `Task.Delay`
 returns - before `source`/`voicemailSender` are disposed, before the log
 is flushed - so an in-flight call gets up to `grace` (5s) to finish
-publishing its hangup, or a `VoicemailSink` recording gets a chance to
+publishing its hangup, or a `VoicemailStage` recording gets a chance to
 finish saving, before the resources it depends on go away underneath it.
 A no-op when nothing's in flight, which is the common case for a shutdown
 that isn't racing an active call.
@@ -204,7 +218,11 @@ signature verifies, and a third key cannot decrypt the payload.
 
 `[nostr].bridge_nsec`/`target_npub`/`relays` are eagerly *parsed* at
 config load (`ConfigLoader`) whenever `[nostr].enabled` - a malformed
-value never becomes valid, so it fails startup outright. Relay
+value never becomes valid, so it fails startup outright, rather than only
+on the first inbound call that constructs a `NostrSignalingClient`. With
+Nostr disabled they are neither required nor validated (they are not
+`[TomlRequired]`): nothing reads them then, and the zero-Nostr local test
+path (`docs/receiving-calls.md`) shouldn't need even placeholder values. Relay
 *reachability* is a separate check, and a fatal one:
 `NostrSignalingClient.CheckConnectivityAsync`, awaited directly from
 `Program.cs` before SIP registration starts, throws if none of the
@@ -272,7 +290,8 @@ itself failing to reach that one relay.
   on — hence it being configurable.
 - **`[nostr].bridge_nsec`/`target_npub`/`relays` (and `[voicemail].dm_relays`)
   are only checked when `[nostr].enabled`** - none of them are read
-  otherwise (`NosCallSink`/`VoicemailSender` aren't constructed, and
+  otherwise (`NosCallStage` isn't constructed, `VoicemailSender` is never
+  handed a job, and
   `Program.cs` skips logging the bridge's npub too - see there), so
   validating them would only block the documented
   `[nostr].enabled = false` local SIP-test path

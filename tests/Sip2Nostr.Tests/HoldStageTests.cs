@@ -1,34 +1,35 @@
 using Sip2Nostr.CallerList;
 using Sip2Nostr.Config;
-using Sip2Nostr.Sinks;
+using Sip2Nostr.Pipeline;
+using Sip2Nostr.Stages;
 using Sip2Nostr.Voicemail;
 using Xunit;
 
 namespace Sip2Nostr.Tests;
 
-public class HoldSinkTests
+public class HoldStageTests
 {
     private readonly List<SendJob> _notices = [];
 
-    private Task<bool> HoldAsync(
+    private Task<StageResult> HoldAsync(
         HoldConfig hold,
-        CallHubTests.FakeCall? call = null,
+        CallPipelineTests.FakeCall? call = null,
         CallerListConfig? list = null,
         CancellationToken ct = default)
     {
         var gate = new CallerListGate(
             [new ConfigCallerListProvider(list ?? new CallerListConfig(), denyUnlisted: false, Serilog.Core.Logger.None)],
             Serilog.Core.Logger.None);
-        var sink = new HoldSink(hold, gate, _notices.Add, Path.GetTempPath(), Serilog.Core.Logger.None);
-        return sink.TryHandleAsync((call ?? new CallHubTests.FakeCall("493000")).Call, ct).WaitAsync(TimeSpan.FromSeconds(10));
+        var stage = new HoldStage(hold, gate, _notices.Add, Path.GetTempPath(), Serilog.Core.Logger.None);
+        return stage.RunAsync((call ?? new CallPipelineTests.FakeCall("493000")).Call, ct).WaitAsync(TimeSpan.FromSeconds(10));
     }
 
     [Fact]
-    public async Task UnlistedCallerIsAnsweredNotifiedAndThenDeclined()
+    public async Task UnlistedCallerIsAnsweredNotifiedAndThenPassedOn()
     {
-        var call = new CallHubTests.FakeCall("493000");
+        var call = new CallPipelineTests.FakeCall("493000");
 
-        Assert.False(await HoldAsync(new HoldConfig { DelaySeconds = 1 }, call));
+        Assert.Equal(StageResult.Continue, await HoldAsync(new HoldConfig { DelaySeconds = 1 }, call));
 
         Assert.Equal(1, call.Answers);
         Assert.Equal(1, Assert.IsType<HoldNoticeJob>(Assert.Single(_notices)).DelaySeconds);
@@ -37,9 +38,9 @@ public class HoldSinkTests
     [Fact]
     public async Task WhitelistedCallerIsNotHeld()
     {
-        var call = new CallHubTests.FakeCall("492000");
+        var call = new CallPipelineTests.FakeCall("492000");
 
-        Assert.False(await HoldAsync(new HoldConfig { DelaySeconds = 1 }, call, new CallerListConfig { Whitelist = ["+492000"] }));
+        Assert.Equal(StageResult.Continue, await HoldAsync(new HoldConfig { DelaySeconds = 1 }, call, new CallerListConfig { Whitelist = ["+492000"] }));
 
         Assert.Equal(0, call.Answers);
     }
@@ -47,13 +48,13 @@ public class HoldSinkTests
     [Fact]
     public async Task CallerHangingUpDuringTheHoldEndsTheCallWithAMissedCallNotice()
     {
-        var call = new CallHubTests.FakeCall("493000");
+        var call = new CallPipelineTests.FakeCall("493000");
 
         var holding = HoldAsync(new HoldConfig { DelaySeconds = 30 }, call);
         await Task.Delay(100);
         call.RemoteHangUp();
 
-        Assert.True(await holding);
+        Assert.Equal(StageResult.Done, await holding);
         Assert.Contains(_notices, notice => notice is MissedCallNoticeJob);
     }
 
@@ -66,13 +67,13 @@ public class HoldSinkTests
         await Task.Delay(100);
         cts.Cancel();
 
-        Assert.True(await holding);
+        Assert.Equal(StageResult.Done, await holding);
     }
 
     [Fact]
-    public async Task AnswerFailureDeclinesWithoutNotifying()
+    public async Task AnswerFailureContinuesWithoutNotifying()
     {
-        Assert.False(await HoldAsync(new HoldConfig { DelaySeconds = 1 }, new CallHubTests.FakeCall("493000", answers: false)));
+        Assert.Equal(StageResult.Continue, await HoldAsync(new HoldConfig { DelaySeconds = 1 }, new CallPipelineTests.FakeCall("493000", answers: false)));
 
         Assert.Empty(_notices);
     }
@@ -80,9 +81,9 @@ public class HoldSinkTests
     [Fact]
     public async Task UnusableSoundWithoutAFixedDelaySkipsTheHold()
     {
-        var call = new CallHubTests.FakeCall("493000");
+        var call = new CallPipelineTests.FakeCall("493000");
 
-        Assert.False(await HoldAsync(new HoldConfig { Sound = "gone.pcm" }, call));
+        Assert.Equal(StageResult.Continue, await HoldAsync(new HoldConfig { Sound = "gone.pcm" }, call));
 
         Assert.Equal(0, call.Answers);
     }
@@ -94,7 +95,7 @@ public class HoldSinkTests
         File.WriteAllBytes(soundPath, new byte[16000 * 2]);
         try
         {
-            Assert.False(await HoldAsync(new HoldConfig { Sound = soundPath }));
+            Assert.Equal(StageResult.Continue, await HoldAsync(new HoldConfig { Sound = soundPath }));
 
             Assert.Equal(2, Assert.IsType<HoldNoticeJob>(Assert.Single(_notices)).DelaySeconds);
         }

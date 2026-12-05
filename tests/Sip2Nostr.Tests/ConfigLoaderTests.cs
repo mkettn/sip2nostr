@@ -1,5 +1,4 @@
 using Sip2Nostr.Config;
-using Sip2Nostr.Shared;
 using Xunit;
 
 namespace Sip2Nostr.Tests;
@@ -56,8 +55,8 @@ public class ConfigLoaderTests
             Assert.False(config.Voicemail.Enabled);
             Assert.Equal("file", config.Voicemail.Delivery);
             Assert.Equal("{timestamp}-{caller}.opus", config.Voicemail.RecordingFilename);
-            Assert.Equal(VoicemailBudget.MaxRecordingSeconds, config.Voicemail.MaxRecordingSeconds);
-            Assert.Equal(VoicemailBudget.OpusResamplerQuality, config.Voicemail.OpusResamplerQuality);
+            Assert.Equal(600, config.Voicemail.MaxRecordingSeconds);
+            Assert.Equal(5, config.Voicemail.OpusResamplerQuality);
             Assert.Empty(config.Voicemail.BlossomServers);
             Assert.Equal(15, config.WebRtc.ConnectionLossGraceSeconds);
         }
@@ -519,7 +518,7 @@ public class ConfigLoaderTests
     [Fact]
     public void Load_MaxRecordingSecondsAboveCeiling_Throws()
     {
-        var toml = $"{MinimalValidToml}\n\n[voicemail]\nenabled = true\nmax_recording_seconds = {VoicemailBudget.MaxRecordingSecondsCeiling + 1}\n";
+        var toml = $"{MinimalValidToml}\n\n[voicemail]\nenabled = true\nmax_recording_seconds = {ConfigLoader.MaxRecordingSecondsCeiling + 1}\n";
         var path = WriteTempConfig(toml);
         try
         {
@@ -535,12 +534,12 @@ public class ConfigLoaderTests
     [Fact]
     public void Load_MaxRecordingSecondsAtCeiling_Succeeds()
     {
-        var toml = $"{MinimalValidToml}\n\n[voicemail]\nmax_recording_seconds = {VoicemailBudget.MaxRecordingSecondsCeiling}\n";
+        var toml = $"{MinimalValidToml}\n\n[voicemail]\nmax_recording_seconds = {ConfigLoader.MaxRecordingSecondsCeiling}\n";
         var path = WriteTempConfig(toml);
         try
         {
             var config = ConfigLoader.Load(path);
-            Assert.Equal(VoicemailBudget.MaxRecordingSecondsCeiling, config.Voicemail.MaxRecordingSeconds);
+            Assert.Equal(ConfigLoader.MaxRecordingSecondsCeiling, config.Voicemail.MaxRecordingSeconds);
         }
         finally
         {
@@ -917,10 +916,6 @@ public class ConfigLoaderTests
     [Fact]
     public void Load_InvalidTargetNpubWhenNostrDisabled_Succeeds()
     {
-        // The documented [nostr].enabled = false local SIP-test path
-        // (docs/receiving-calls.md) never touches target_npub - NosCallSink
-        // isn't even constructed - so a garbage value there shouldn't block
-        // startup.
         var toml = MinimalValidToml.Replace($"target_npub = \"{TargetNpub}\"", "target_npub = \"not-a-valid-key\"");
         var path = WriteTempConfig(toml);
         try
@@ -1003,8 +998,6 @@ public class ConfigLoaderTests
     [Fact]
     public void Load_MissingGreetingSoundFile_Throws()
     {
-        // greeting_sound only matters to VoicemailSink, wired in only when
-        // both [nostr] and [voicemail] are enabled - see Program.cs.
         var toml = $"{NostrEnabledToml}\n\n[voicemail]\nenabled = true\ngreeting_sound = \"does-not-exist.opus\"\n";
         var path = WriteTempConfig(toml);
         try
@@ -1021,8 +1014,6 @@ public class ConfigLoaderTests
     [Fact]
     public void Load_GreetingSoundUnusedWhenVoicemailDisabled_Succeeds()
     {
-        // [voicemail].enabled defaults to false - a broken greeting_sound
-        // shouldn't block startup when VoicemailSink is never constructed.
         var toml = $"{NostrEnabledToml}\n\n[voicemail]\ngreeting_sound = \"does-not-exist.opus\"\n";
         var path = WriteTempConfig(toml);
         try
@@ -1087,9 +1078,6 @@ public class ConfigLoaderTests
     [Fact]
     public void Load_MissingTestSoundFile_ThrowsNamingTheSetting()
     {
-        // [sip].test_sound only matters to LocalTestAudioSink, wired in only
-        // when [nostr] is disabled - see Program.cs - so this uses
-        // MinimalValidToml (enabled = false), not NostrEnabledToml.
         var toml = MinimalValidToml.Replace(
             "password = \"pass\"",
             "password = \"pass\"\ntest_sound = \"does-not-exist.opus\"");
@@ -1108,9 +1096,6 @@ public class ConfigLoaderTests
     [Fact]
     public void Load_InvalidTestSoundWhenNostrEnabled_Succeeds()
     {
-        // The inverse of Load_MissingTestSoundFile_ThrowsNamingTheSetting:
-        // LocalTestAudioSink never runs when [nostr] is enabled, so a
-        // broken [sip].test_sound shouldn't block startup in that mode.
         var toml = NostrEnabledToml.Replace(
             "password = \"pass\"",
             "password = \"pass\"\ntest_sound = \"does-not-exist.opus\"");

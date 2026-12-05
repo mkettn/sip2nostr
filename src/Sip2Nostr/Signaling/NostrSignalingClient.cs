@@ -38,12 +38,6 @@ public sealed class NostrSignalingClient : IAsyncDisposable
 
     public NostrSignalingClient(NostrConfig config, string callId, ILogger logger)
     {
-        // BridgeNsec/TargetNpub are non-null here: only NosCallSink
-        // constructs this, and only when [nostr].enabled - the same
-        // condition ConfigLoader.ValidateBridgeIdentity/
-        // ValidateTargetAndRelays already validated both under. They're
-        // nullable on NostrConfig only because they're optional when
-        // Nostr is disabled.
         _bridgeKeys = Keys.Parse(config.BridgeNsec!);
         _targetPubkey = PublicKey.Parse(config.TargetNpub!);
         _relays = config.Relays.Select(RelayUrl.Parse).ToList();

@@ -1,7 +1,6 @@
 using System.Text;
 using Nostr.Sdk;
 using Serilog;
-using Sip2Nostr.Shared;
 
 namespace Sip2Nostr.Voicemail;
 
@@ -29,6 +28,22 @@ public sealed class TranscribedTextDeliveryBackend(
     IVoicemailDeliveryBackend? audioFallback,
     ILogger logger) : IVoicemailDeliveryBackend
 {
+    // NIP-44 caps plaintext at 65,535 bytes, and the seal is the gift wrap's
+    // plaintext. The seal carries the rumor as a NIP-44 payload: the rumor
+    // JSON padded up to a calc_padded_len bucket, plus 67 bytes (version,
+    // nonce, length prefix, MAC), base64-encoded. The 40,960 bucket gives
+    // 41,027 bytes -> 54,704 base64 chars, which fits with the seal's own
+    // JSON; the next bucket, 49,152, gives 49,219 -> 65,628 chars, already
+    // over the cap. So the rumor JSON must stay <= 40,960 bytes. A transcript
+    // isn't base64-embedded, so this is a direct UTF-8 byte budget for the
+    // transcript text itself, after rumor JSON overhead.
+    //
+    // 40,000 + the surrounding prose/tags below (~92 bytes) + rumor JSON
+    // overhead (~352 bytes) leaves only ~500 bytes of headroom under the
+    // 40,960 bucket. Widening the prose prefix or adding tags needs this
+    // constant revisited, not just assumed to still fit.
+    private const int MaxTranscriptBytes = 40_000;
+
     public bool RequiresPcm => true;
 
     public async Task<(string Content, List<Tag> Tags, string Description, VoicemailContentKind Kind)> BuildContentAsync(VoicemailAudioJob job, CancellationToken ct)
@@ -41,10 +56,10 @@ public sealed class TranscribedTextDeliveryBackend(
         }
 
         var transcriptBytes = Encoding.UTF8.GetByteCount(text);
-        if (transcriptBytes > VoicemailBudget.MaxTranscriptBytes)
+        if (transcriptBytes > MaxTranscriptBytes)
         {
             throw new InvalidOperationException(
-                $"Transcript is {transcriptBytes} bytes, over the {VoicemailBudget.MaxTranscriptBytes}-byte NIP-17 budget; sending it would fail.");
+                $"Transcript is {transcriptBytes} bytes, over the {MaxTranscriptBytes}-byte NIP-17 budget; sending it would fail.");
         }
 
         var content =
