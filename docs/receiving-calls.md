@@ -102,9 +102,10 @@ something is actually ready to take the call.
      wrapped in its own `RtpSessionCallAudio`, and bridges the two
      `ICallAudio` legs by forwarding RTP frames unchanged each way — a raw
      relay, since both legs are forced onto the same codec. A
-     `NostrSignalingClient` connects, an SDP offer is generated from the `RTCPeerConnection` and gift-wrapped to
-     `target_npub`, and the call waits for a gift-wrapped SDP answer and
-     ICE candidates back before completing the WebRTC side. See
+     `NostrSignalingClient` connects, an SDP offer is generated from the
+     `RTCPeerConnection` and gift-wrapped to `target_npub`, and the call
+     waits for a gift-wrapped SDP answer and ICE candidates back before
+     completing the WebRTC side. See
      `docs/propagating-to-nostr.md` for the protocol.
 
 5. **Response header shaping.** `SipCallSource.InstallSipTraceLogging`

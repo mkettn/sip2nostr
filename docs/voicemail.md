@@ -32,8 +32,8 @@ The ring-timeout race lives in `NosCallStage` and the recording flow lives
 in `VoicemailStage` - two stages run in order on the same `Call` (see
 `docs/pipeline.md`), rather than one function doing both. The call is
 still ringing when `VoicemailStage` gets it: `NosCallStage` only answers
-on a real Nostr answer, so a caller who ends up at voicemail hears ringback right up to
-the moment the greeting starts.
+on a real Nostr answer, so a caller who ends up at voicemail hears
+ringback right up to the moment the greeting starts.
 
 ```
  CallPipeline, running a Call from SipCallSource (Nostr enabled)
