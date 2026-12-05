@@ -515,6 +515,38 @@ public class ConfigLoaderTests
         }
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Load_MaxConcurrentCallsBelowOne_Throws(int calls)
+    {
+        var toml = MinimalValidToml.Replace("password = \"pass\"", $"password = \"pass\"\nmax_concurrent_calls = {calls}");
+        var path = WriteTempConfig(toml);
+        try
+        {
+            var exception = Assert.Throws<ConfigurationException>(() => ConfigLoader.Load(path));
+            Assert.Contains("max_concurrent_calls", exception.Message);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Load_MaxConcurrentCallsDefaultsToOne()
+    {
+        var path = WriteTempConfig(MinimalValidToml);
+        try
+        {
+            Assert.Equal(1, ConfigLoader.Load(path).Sip.MaxConcurrentCalls);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void Load_MaxRecordingSecondsAboveCeiling_Throws()
     {

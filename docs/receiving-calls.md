@@ -47,16 +47,19 @@ something is actually ready to take the call.
    it. Whatever number the provider routes to that account rings the same
    line.
 
-2. **Inbound `INVITE` dispatch.** The line carries one call at a time,
-   because `SIPUserAgent` holds a single dialogue. While a call is in
-   progress, any other `INVITE` gets `486 Busy Here` straight away,
-   without ringing it first: from `SipCallSource.HandleIncomingCall` while
-   the first call is still ringing, and from `SipCallSource`'s own
-   transport request handler once it's answered (`SIPUserAgent` raises
-   `OnIncomingCall` only while it holds no dialogue, and silently drops
-   a new `INVITE` otherwise). Otherwise the call is handled by
-   `SipCallSource.AcceptAndRouteCallAsync`, and the line is free again once
-   that returns - after every stage is done with the call and it's hung up.
+2. **Inbound `INVITE` dispatch.** `SipCallSource`'s transport request
+   handler takes every new `INVITE` and gives each call its own
+   `SIPUserAgent`, which only handles requests in its own dialogue. The
+   line takes up to `[sip].max_concurrent_calls` calls at once (default
+   1); past that, an `INVITE` gets `486 Busy Here` straight away, without
+   ringing it first. A request that belongs to no call gets
+   `405 Method Not Allowed` from the same handler. Otherwise the call is
+   handled by `SipCallSource.AcceptAndRouteCallAsync`, and it stops
+   counting against the limit once that returns - after every stage is
+   done with the call and it's hung up. Whether your provider actually
+   delivers a second concurrent call depends on how many channels your
+   account has. However many calls are up, only one rings you over Nostr
+   at a time - see `docs/pipeline.md`'s "Several callers, one callee".
 
 3. **Codec selection.** `SelectOfferedG711Format` scans the offered SDP's
    `m=audio` payload list for RTP payload type `8` (PCMA) or `0` (PCMU) and
@@ -190,9 +193,11 @@ registrar.
   expires the transaction. Only matters when nothing picks up for minutes
   — with `[voicemail]` enabled, `ring_timeout_seconds` (default 20s) ends
   the ringing long before either.
-- **Busy rejection is unverified against a real trunk.** A second call
-  during an active one gets `486 Busy Here` from `SipCallSource`, but what
-  the provider does with that (busy tone, its own voicemail, call
+- **Busy rejection and concurrent calls are unverified against a real
+  trunk.** A call past `[sip].max_concurrent_calls` gets `486 Busy Here`
+  from `SipCallSource`, and a second call within the limit gets its own
+  `SIPUserAgent`; neither has been tried against a provider. For the 486,
+  what the provider does with that (busy tone, its own voicemail, call
   waiting) hasn't been observed.
 - **Registration renewal over a long run is unobserved.** Testing so far
   covers a single registration cycle within its `expiry` window; renewal

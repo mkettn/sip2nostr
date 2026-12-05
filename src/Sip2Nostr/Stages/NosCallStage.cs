@@ -11,9 +11,66 @@ public sealed class NosCallStage(
     NostrConfig nostrConfig,
     WebRtcConfig webRtcConfig,
     int? ringTimeoutSeconds,
+    CalleeLine calleeLine,
     ILogger logger) : ICallStage
 {
     public async Task<StageResult> RunAsync(Call call, CancellationToken ct)
+    {
+        // Started before waiting for the line, so a caller who waits for the
+        // callee to be free still reaches voicemail ring_timeout_seconds
+        // after they started ringing, not that long after the line freed up.
+        var ringTimeoutTask = ringTimeoutSeconds is int seconds
+            ? Task.Delay(TimeSpan.FromSeconds(seconds), ct)
+            : null;
+
+        using var stopWaiting = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var line = calleeLine.AcquireAsync(call.CallId, stopWaiting.Token);
+        if (!line.IsCompleted)
+        {
+            logger.Information("Callee is on another call; call {CallId} keeps ringing until they're free.", call.CallId);
+            await Task.WhenAny(
+                new[] { line, call.WhenRemoteHungUp, Task.Delay(Timeout.Infinite, stopWaiting.Token), ringTimeoutTask }
+                    .OfType<Task>());
+            stopWaiting.Cancel();
+        }
+
+        try
+        {
+            await line;
+        }
+        catch (OperationCanceledException)
+        {
+            if (ct.IsCancellationRequested || call.WhenRemoteHungUp.IsCompleted)
+            {
+                return StageResult.Done;
+            }
+
+            logger.Information("Callee stayed busy past the ring timeout for call {CallId}; continuing.", call.CallId);
+            return StageResult.Continue;
+        }
+
+        try
+        {
+            if (ct.IsCancellationRequested || call.WhenRemoteHungUp.IsCompleted)
+            {
+                return StageResult.Done;
+            }
+
+            if (ringTimeoutTask is { IsCompleted: true })
+            {
+                logger.Information("Ring timeout for call {CallId} elapsed just as the callee became free; continuing.", call.CallId);
+                return StageResult.Continue;
+            }
+
+            return await RingAsync(call, ringTimeoutTask, ct);
+        }
+        finally
+        {
+            calleeLine.Release(call.CallId);
+        }
+    }
+
+    private async Task<StageResult> RingAsync(Call call, Task? ringTimeoutTask, CancellationToken ct)
     {
         // Matched to the SIP leg's codec, not a fixed choice: RTP frames
         // are relayed unchanged between the two legs (see docs/pipeline.md),
@@ -67,9 +124,6 @@ public sealed class NosCallStage(
             await signaling.SendOfferAsync(offer.sdp);
 
             var answerTask = signaling.WaitForAnswerAsync(ct);
-            var ringTimeoutTask = ringTimeoutSeconds is int seconds
-                ? Task.Delay(TimeSpan.FromSeconds(seconds), ct)
-                : null;
             logger.Information(
                 "Waiting for WebRTC SDP answer over Nostr for call {CallId}{RingTimeout}.",
                 call.CallId,

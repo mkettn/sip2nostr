@@ -10,6 +10,10 @@ password = "YOUR_SIP_PASS"
 # Opus (.opus) is decoded in-process. See docs/sound-files.md for exactly
 # what's supported and how to convert a file if needed.
 # test_sound = "sounds/test.opus"
+# How many calls the line takes at once; the next caller gets 486 Busy Here.
+# Only one of them rings or talks to you over Nostr at a time: the others
+# stay on hold or keep ringing until you're free. See docs/receiving-calls.md.
+# max_concurrent_calls = 1
 
 [dns]
 # Opt-in, defaults false - see docs/receiving-calls.md.
