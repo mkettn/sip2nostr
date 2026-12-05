@@ -2,12 +2,14 @@ using Serilog;
 
 namespace Sip2Nostr.Hub;
 
-// Routes each call through the ordered sink chain - see
-// docs/hub-architecture.md for the design.
-public sealed class CallHub(IReadOnlyList<ICallSink> sinks, ILogger logger)
+// Runs each call through route (built from config in Program.cs; see
+// docs/hub-architecture.md), then hangs it up whatever happened. route
+// returns false when nothing took the call, which leaves it ringing until
+// the caller gives up.
+public sealed class CallHub(Func<Call, CancellationToken, Task<bool>> route, ILogger logger)
 {
-    // The source carries one call at a time (see ICallSource), so the
-    // latest call is the only one DrainAsync can have to wait for.
+    // SipCallSource carries one call at a time, so the latest call is the
+    // only one DrainAsync can have to wait for.
     private Task _current = Task.CompletedTask;
 
     public Task HandleAsync(Call call, CancellationToken ct) => _current = RouteAsync(call, ct);
@@ -29,17 +31,11 @@ public sealed class CallHub(IReadOnlyList<ICallSink> sinks, ILogger logger)
     {
         try
         {
-            foreach (var sink in sinks)
+            if (await route(call, ct))
             {
-                if (await sink.TryHandleAsync(call, ct))
-                {
-                    return;
-                }
+                return;
             }
 
-            // A sink that declines never answers (see Call.cs), so an
-            // unhandled call is still ringing rather than connected to
-            // silence.
             logger.Information(
                 "No sink handled call {CallId} from {CallerNumber}; leaving it ringing until the caller hangs up.",
                 call.CallId,

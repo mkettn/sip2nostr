@@ -53,8 +53,8 @@ public sealed class AppConfig
     [property: TomlPropertyName("hold")]
     public HoldConfig Hold { get; init; } = new();
 
-    // HoldSink only exists in the Nostr sink chain (see Program.cs), so
-    // [hold] is inert with [nostr].enabled = false.
+    // HoldSink is only on the Nostr route (see Program.cs), so [hold] is
+    // inert with [nostr].enabled = false.
     [property: TomlIgnore]
     public bool HoldActive => Nostr.Enabled && Hold.Enabled;
 }

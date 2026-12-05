@@ -25,7 +25,7 @@ public sealed class VoicemailSink(
     VoicemailSender voicemailSender,
     bool deliveryRequiresPcm,
     string configDirectory,
-    ILogger logger) : ICallSink
+    ILogger logger)
 {
     public async Task<bool> TryHandleAsync(Call call, CancellationToken ct)
     {

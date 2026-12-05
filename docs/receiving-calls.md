@@ -8,15 +8,14 @@ blind spots and loose ends in the current implementation.
 
 ## Overview
 
-Since the hub-architecture refactor (see `docs/hub-architecture.md`),
-owning the SIP leg and deciding what to do with a call are two separate
-concerns. `SipCallSource` (an `ICallSource`) registers once for the whole
-SIP trunk (`[sip]` in `config.toml`), keeps a single `SIPUserAgent`
-listening for inbound `INVITE` requests on UDP port 5060, and treats
-every `INVITE` it receives as a call on its one line, one call at a time.
-It hands `CallHub` a transport-agnostic `Call` while the caller is still
-ringing, and `CallHub` routes that through the
-configured `ICallSink` chain (`NosCallSink`, `VoicemailSink`,
+Owning the SIP leg and deciding what to do with a call are two separate
+concerns (see `docs/hub-architecture.md`). `SipCallSource` registers once
+for the whole SIP trunk (`[sip]` in `config.toml`), keeps a single
+`SIPUserAgent` listening for inbound `INVITE` requests on UDP port 5060,
+and treats every `INVITE` it receives as a call on its one line, one call
+at a time. It hands `CallHub` a transport-agnostic `Call` while the caller
+is still ringing, and `CallHub` runs it through the route of sinks built from
+config (`HoldSink`, `NosCallSink`, `VoicemailSink`, or
 `LocalTestAudioSink`). The `200 OK` goes out only when a sink calls
 `Call.AnswerAsync` — see "Who answers, and when" in
 `docs/hub-architecture.md` — so the caller hears normal ringback until
@@ -31,7 +30,7 @@ something is actually ready to take the call.
       │                         accepting the SIP leg, answering it on request
       │  Call                  — ringing, not yet answered
       ▼
- CallHub                     — routes the Call through the sink chain
+ CallHub                     — runs the Call through the route of sinks
       │
       ├─ [nostr].enabled = true  → NosCallSink, then VoicemailSink if
       │    configured and the ring times out

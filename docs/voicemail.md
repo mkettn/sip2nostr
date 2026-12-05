@@ -28,10 +28,9 @@ send path.
 
 ## Flow
 
-Since the hub-architecture refactor (see `docs/hub-architecture.md`), the
-ring-timeout race lives in `NosCallSink` and the recording flow lives in
-`VoicemailSink` - two `ICallSink`s tried in order by `CallHub` for the same
-`Call`, rather than one function doing both. The call is still ringing
+The ring-timeout race lives in `NosCallSink` and the recording flow lives
+in `VoicemailSink` - two sinks tried in order on the same `Call` (see
+`docs/hub-architecture.md`), rather than one function doing both. The call is still ringing
 when `VoicemailSink` gets it: `NosCallSink` only answers on a real Nostr
 answer, so a caller who ends up at voicemail hears ringback right up to
 the moment the greeting starts.

@@ -11,9 +11,8 @@ namespace Sip2Nostr.Sinks;
 // offer/answer and ICE candidates - see NostrSignalingClient). The SIP
 // leg is only answered once a real WebRTC answer comes back, so the
 // caller hears ringback for as long as the callee's device is ringing. If
-// ringTimeoutSeconds is set and nobody answers within it, declines so the
-// next sink (typically VoicemailSink) gets a turn, leaving the call
-// ringing for that sink to answer; if unset, rings until the caller hangs
+// ringTimeoutSeconds is set and nobody answers within it, declines so
+// VoicemailSink gets a turn, leaving the call ringing for it to answer; if unset, rings until the caller hangs
 // up. A hangup from the callee ends the call at either stage - declining
 // straight away if it arrives while their device is still ringing, ending
 // the SIP leg if it arrives mid-call. The caller giving up first is
@@ -23,7 +22,7 @@ public sealed class NosCallSink(
     NostrConfig nostrConfig,
     WebRtcConfig webRtcConfig,
     int? ringTimeoutSeconds,
-    ILogger logger) : ICallSink
+    ILogger logger)
 {
     public async Task<bool> TryHandleAsync(Call call, CancellationToken ct)
     {
@@ -200,7 +199,7 @@ public sealed class NosCallSink(
         // this sink ends up declining is still unanswered when
         // VoicemailSink gets it. Deliberately outside the try above - a
         // failure to answer a call the callee has already picked up is not
-        // something the next sink should get a turn at.
+        // something voicemail should get a turn at.
         if (!await call.AnswerAsync())
         {
             logger.Warning(

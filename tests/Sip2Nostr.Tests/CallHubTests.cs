@@ -8,28 +8,14 @@ namespace Sip2Nostr.Tests;
 public class CallHubTests
 {
     [Fact]
-    public async Task OffersTheCallToEachSinkUntilOneHandlesIt()
-    {
-        var declining = new FakeSink(handles: false);
-        var handling = new FakeSink(handles: true);
-        var never = new FakeSink(handles: true);
-        var call = new FakeCall();
-
-        await RouteAsync(call, declining, handling, never);
-
-        Assert.Equal(1, declining.Offers);
-        Assert.Equal(1, handling.Offers);
-        Assert.Equal(0, never.Offers);
-    }
-
-    [Fact]
     public async Task NeverAnswersACallItself()
     {
         var call = new FakeCall();
 
-        await RouteAsync(call, new FakeSink(handles: false), new FakeSink(handles: true));
+        await RouteAsync(call, (_, _) => Task.FromResult(true));
 
         Assert.Equal(0, call.Answers);
+        Assert.Equal(1, call.Hangups);
     }
 
     [Fact]
@@ -37,7 +23,7 @@ public class CallHubTests
     {
         var call = new FakeCall();
 
-        var routing = RouteAsync(call, new FakeSink(handles: false));
+        var routing = RouteAsync(call, (_, _) => Task.FromResult(false));
 
         Assert.False(routing.IsCompleted);
         call.RemoteHangUp();
@@ -46,11 +32,11 @@ public class CallHubTests
     }
 
     [Fact]
-    public async Task HangsUpAfterASinkThrows()
+    public async Task HangsUpAfterTheRouteThrows()
     {
         var call = new FakeCall();
 
-        await RouteAsync(call, new ThrowingSink());
+        await RouteAsync(call, (_, _) => throw new InvalidOperationException("boom"));
 
         Assert.Equal(1, call.Hangups);
     }
@@ -58,7 +44,7 @@ public class CallHubTests
     [Fact]
     public async Task DrainAsyncReturnsImmediatelyWhenNothingIsInFlight()
     {
-        var hub = new CallHub([], new LoggerConfiguration().CreateLogger());
+        var hub = new CallHub((_, _) => Task.FromResult(true), new LoggerConfiguration().CreateLogger());
 
         var drain = hub.DrainAsync(TimeSpan.FromSeconds(5));
 
@@ -71,7 +57,7 @@ public class CallHubTests
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var call = new FakeCall();
-        var hub = new CallHub([new GatedSink(gate.Task)], new LoggerConfiguration().CreateLogger());
+        var hub = new CallHub(Gated(gate.Task), new LoggerConfiguration().CreateLogger());
 
         var routing = hub.HandleAsync(call.Call, CancellationToken.None);
         var drain = hub.DrainAsync(TimeSpan.FromSeconds(5));
@@ -87,7 +73,7 @@ public class CallHubTests
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var call = new FakeCall();
-        var hub = new CallHub([new GatedSink(gate.Task)], new LoggerConfiguration().CreateLogger());
+        var hub = new CallHub(Gated(gate.Task), new LoggerConfiguration().CreateLogger());
 
         var routing = hub.HandleAsync(call.Call, CancellationToken.None);
         await hub.DrainAsync(TimeSpan.FromMilliseconds(20));
@@ -99,34 +85,14 @@ public class CallHubTests
         await routing;
     }
 
-    private static Task RouteAsync(FakeCall call, params ICallSink[] sinks) =>
-        new CallHub(sinks, new LoggerConfiguration().CreateLogger()).HandleAsync(call.Call, CancellationToken.None);
+    private static Task RouteAsync(FakeCall call, Func<Call, CancellationToken, Task<bool>> route) =>
+        new CallHub(route, new LoggerConfiguration().CreateLogger()).HandleAsync(call.Call, CancellationToken.None);
 
-    private sealed class FakeSink(bool handles) : ICallSink
+    private static Func<Call, CancellationToken, Task<bool>> Gated(Task gate) => async (_, _) =>
     {
-        public int Offers { get; private set; }
-
-        public Task<bool> TryHandleAsync(Call call, CancellationToken ct)
-        {
-            Offers++;
-            return Task.FromResult(handles);
-        }
-    }
-
-    private sealed class ThrowingSink : ICallSink
-    {
-        public Task<bool> TryHandleAsync(Call call, CancellationToken ct) =>
-            throw new InvalidOperationException("sink failed");
-    }
-
-    private sealed class GatedSink(Task gate) : ICallSink
-    {
-        public async Task<bool> TryHandleAsync(Call call, CancellationToken ct)
-        {
-            await gate;
-            return true;
-        }
-    }
+        await gate;
+        return true;
+    };
 
     internal sealed class FakeCall
     {

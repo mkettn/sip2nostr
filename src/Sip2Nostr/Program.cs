@@ -220,9 +220,12 @@ try
     var voicemailDeliveryBackend = CreateVoicemailDeliveryBackend(config, Log.Logger);
     await using var voicemailSender = new VoicemailSender(config.Nostr, config.Voicemail, voicemailDeliveryBackend, Log.Logger.ForContext<VoicemailSender>());
 
-    var sinks = new List<ICallSink>();
+    // true when a sink handled the call; see docs/hub-architecture.md for
+    // what each sink does with it and when it declines.
+    Func<Call, CancellationToken, Task<bool>> route;
     if (config.Nostr.Enabled)
     {
+        HoldSink? hold = null;
         if (config.HoldActive)
         {
             // Only classifies (denyUnlisted: false) and stays quiet:
@@ -230,24 +233,28 @@ try
             var holdGate = new CallerListGate(
                 [new ConfigCallerListProvider(config.CallerList, denyUnlisted: false, Serilog.Core.Logger.None)],
                 Serilog.Core.Logger.None);
-            sinks.Add(new HoldSink(config.Hold, holdGate, voicemailSender.Enqueue, config.ConfigDirectory, Log.Logger.ForContext<HoldSink>()));
+            hold = new HoldSink(config.Hold, holdGate, voicemailSender.Enqueue, config.ConfigDirectory, Log.Logger.ForContext<HoldSink>());
         }
 
-        sinks.Add(new NosCallSink(
+        var nosCall = new NosCallSink(
             config.Nostr,
             config.WebRtc,
             config.Voicemail.Enabled ? config.Voicemail.RingTimeoutSeconds : null,
-            Log.Logger.ForContext<NosCallSink>()));
+            Log.Logger.ForContext<NosCallSink>());
 
-        if (config.Voicemail.Enabled)
-        {
-            sinks.Add(new VoicemailSink(
+        var voicemail = config.Voicemail.Enabled
+            ? new VoicemailSink(
                 config.Voicemail,
                 voicemailSender,
                 voicemailDeliveryBackend.RequiresPcm,
                 config.ConfigDirectory,
-                Log.Logger.ForContext<VoicemailSink>()));
-        }
+                Log.Logger.ForContext<VoicemailSink>())
+            : null;
+
+        route = async (call, ct) =>
+            (hold is not null && await hold.TryHandleAsync(call, ct)) ||
+            await nosCall.TryHandleAsync(call, ct) ||
+            (voicemail is not null && await voicemail.TryHandleAsync(call, ct));
 
         // Fatal, not fire-and-forget: without at least one reachable
         // relay, sip2nostr can't bridge a call at all, so this is awaited
@@ -258,10 +265,10 @@ try
     }
     else
     {
-        sinks.Add(new LocalTestAudioSink(config.Sip.TestSound, config.ConfigDirectory, Log.Logger.ForContext<LocalTestAudioSink>()));
+        route = new LocalTestAudioSink(config.Sip.TestSound, config.ConfigDirectory, Log.Logger.ForContext<LocalTestAudioSink>()).TryHandleAsync;
     }
 
-    var hub = new CallHub(sinks, Log.Logger.ForContext<CallHub>());
+    var hub = new CallHub(route, Log.Logger.ForContext<CallHub>());
 
     await using var source = new SipCallSource(config, Log.Logger.ForContext<SipCallSource>());
     await source.StartAsync(call => hub.HandleAsync(call, cts.Token), cts.Token);

@@ -15,7 +15,7 @@ namespace Sip2Nostr.Sinks;
 public sealed class LocalTestAudioSink(
     string? testSound,
     string configDirectory,
-    ILogger logger) : ICallSink
+    ILogger logger)
 {
     public async Task<bool> TryHandleAsync(Call call, CancellationToken ct)
     {

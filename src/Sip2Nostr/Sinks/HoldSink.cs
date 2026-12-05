@@ -9,7 +9,7 @@ using Sip2Nostr.Voicemail;
 
 namespace Sip2Nostr.Sinks;
 
-// First in the Nostr chain when [hold] is enabled: answers a caller on
+// First on the Nostr route when [hold] is enabled: answers a caller on
 // neither list (see docs/hold.md), notifies target_npub, plays the hold
 // sound, then declines so NosCallSink rings the callee. Answering here is
 // the only way to play audio; NosCallSink's own AnswerAsync later sees the
@@ -20,7 +20,7 @@ public sealed class HoldSink(
     CallerListGate callerListGate,
     Action<SendJob> enqueueNotice,
     string configDirectory,
-    ILogger logger) : ICallSink
+    ILogger logger)
 {
     public async Task<bool> TryHandleAsync(Call call, CancellationToken ct)
     {

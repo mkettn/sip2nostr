@@ -13,7 +13,7 @@ instead of rejected (see `docs/caller-allowlist.md`).
 
 ## Flow
 
-`Sinks/HoldSink.cs` is first in the sink chain (see
+`Sinks/HoldSink.cs` is first on the route (see
 `docs/hub-architecture.md`):
 
 1. A caller who isn't unlisted is declined, so `NosCallSink` gets the

@@ -18,7 +18,7 @@ namespace Sip2Nostr.Sip;
 // caller is ringing. One REGISTER covers the account, and every INVITE it
 // receives is the same line. That line carries one call at a time, because
 // SIPUserAgent holds a single dialogue: any other INVITE gets 486 Busy Here.
-public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSource, IAsyncDisposable
+public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisposable
 {
     private const int RegistrationExpirySeconds = 3600;
     private const int RegistrationAttemptTimeoutSeconds = 20;
@@ -47,6 +47,8 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
 
     private Func<Call, Task> _onIncomingCall = _ => Task.CompletedTask;
 
+    // The line stays busy until the Task onIncomingCall returns for a call
+    // completes.
     public async Task StartAsync(Func<Call, Task> onIncomingCall, CancellationToken ct)
     {
         _onIncomingCall = onIncomingCall;
@@ -376,9 +378,9 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : ICallSourc
             }
         }
 
-        // Lazy, not a plain call: the sink chain can offer the same call to
-        // more than one sink, and each has to see the same single answer
-        // outcome rather than a second 200 OK attempt.
+        // Lazy, not a plain call: more than one sink can be handed the same
+        // call (hold, then NosCall, then voicemail), and each has to see the
+        // same single answer outcome rather than a second 200 OK attempt.
         var answerOnce = new Lazy<Task<bool>>(AnswerCallAsync, LazyThreadSafetyMode.ExecutionAndPublication);
 
         var call = new Call(
