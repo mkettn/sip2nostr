@@ -100,6 +100,39 @@ public class CallPipelineTests
         await running;
     }
 
+    [Fact]
+    public async Task DrainAsyncWaitsForEveryInFlightCall()
+    {
+        var gates = new Dictionary<string, TaskCompletionSource>
+        {
+            ["a"] = new(),
+            ["b"] = new(),
+        };
+        var pipeline = new CallPipeline([new PerCallGatedStage(gates)], new LoggerConfiguration().CreateLogger());
+        var a = pipeline.HandleAsync(new FakeCall(callId: "a").Call, CancellationToken.None);
+        var b = pipeline.HandleAsync(new FakeCall(callId: "b").Call, CancellationToken.None);
+
+        var drain = pipeline.DrainAsync(TimeSpan.FromSeconds(5));
+        gates["a"].SetResult();
+        await a;
+        Assert.False(drain.IsCompleted);
+
+        gates["b"].SetResult();
+        await drain.WaitAsync(TimeSpan.FromSeconds(5));
+        await b;
+    }
+
+    [Fact]
+    public async Task AStageThatThrowsWhileHoldingTheCalleeLineStillFreesIt()
+    {
+        var line = new CalleeLine();
+        var pipeline = new CallPipeline([new LineTakingThrowingStage(line)], new LoggerConfiguration().CreateLogger(), line);
+
+        await pipeline.HandleAsync(new FakeCall(callId: "a").Call, CancellationToken.None);
+
+        await line.AcquireAsync("b", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(1));
+    }
+
     [Theory]
     [InlineData(false, true, true, new[] { typeof(LocalTestAudioStage) })]
     [InlineData(true, false, false, new[] { typeof(NosCallStage) })]
@@ -152,6 +185,24 @@ public class CallPipelineTests
         }
     }
 
+    private sealed class LineTakingThrowingStage(CalleeLine line) : ICallStage
+    {
+        public async Task<StageResult> RunAsync(Call call, CancellationToken ct)
+        {
+            await line.AcquireAsync(call.CallId, ct);
+            throw new InvalidOperationException("stage failed");
+        }
+    }
+
+    private sealed class PerCallGatedStage(Dictionary<string, TaskCompletionSource> gates) : ICallStage
+    {
+        public async Task<StageResult> RunAsync(Call call, CancellationToken ct)
+        {
+            await gates[call.CallId].Task;
+            return StageResult.Done;
+        }
+    }
+
     internal sealed class FakeCall
     {
         private readonly TaskCompletionSource _hangupTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -162,10 +213,10 @@ public class CallPipelineTests
 
         public Call Call { get; }
 
-        public FakeCall(string number = "+4900000000", bool answers = true)
+        public FakeCall(string number = "+4900000000", bool answers = true, string callId = "call-id")
         {
             Call = new Call(
-                "call-id",
+                callId,
                 number,
                 new AudioFormat(SDPWellKnownMediaFormatsEnum.PCMA),
                 new FakeAudio(),

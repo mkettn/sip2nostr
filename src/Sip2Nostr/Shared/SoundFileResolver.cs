@@ -65,7 +65,19 @@ public static class SoundFileResolver
             Buffer.BlockCopy(samples, 0, pcmBytes, 0, pcmBytes.Length);
 
             Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
-            File.WriteAllBytes(cachePath, pcmBytes);
+            // Written aside and moved into place: two calls on hold can
+            // decode the same file at once, and neither may read a half-
+            // written cache file.
+            var partialPath = $"{cachePath}.{Guid.NewGuid():N}.partial";
+            try
+            {
+                File.WriteAllBytes(partialPath, pcmBytes);
+                File.Move(partialPath, cachePath, overwrite: true);
+            }
+            finally
+            {
+                File.Delete(partialPath);
+            }
 
             logger?.Information("Decoded {SoundPath} to raw 8 kHz PCM at {ConvertedSoundPath}.", soundPath, cachePath);
             return (cachePath, null);

@@ -47,6 +47,12 @@ public static class ConfigLoader
     // See docs/voicemail.md for why these fail fast here.
     private static void Validate(AppConfig config)
     {
+        if (config.Sip.MaxConcurrentCalls < 1)
+        {
+            throw new ConfigurationException(
+                $"[sip].max_concurrent_calls must be at least 1, got {config.Sip.MaxConcurrentCalls}.");
+        }
+
         // A disabled [dns] block's resolvers aren't read by anything, so
         // a stale/empty list there shouldn't block startup.
         if (config.Dns.Enabled)

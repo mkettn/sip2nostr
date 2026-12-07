@@ -76,6 +76,9 @@ public sealed class SipConfig
 
     [property: TomlPropertyName("test_sound")]
     public string? TestSound { get; init; }
+
+    [property: TomlPropertyName("max_concurrent_calls")]
+    public int MaxConcurrentCalls { get; init; } = 1;
 }
 
 // Falls back to the system resolver unless enabled = true - see

@@ -41,6 +41,16 @@ The stage classifies callers with its own `CallerListGate` that never
 rejects and logs nothing: `SipCallSource`'s gate has already rejected
 blacklisted callers and logged every call's verdict.
 
+## When you're on another call
+
+With `[sip].max_concurrent_calls` above 1, a caller can come in while you're
+already talking to someone. If the hold delay ends while you are, the
+caller stays on hold - the sound keeps looping, or silence continues -
+until that other call ends, and then `NosCallStage` rings you for the held
+caller. A caller who rings in meanwhile can't get ahead of them; see
+`docs/pipeline.md`'s "Several callers, one callee". The hold DM's "ringing
+you in about 20s" doesn't account for that extra wait.
+
 ## The delay
 
 | `delay_seconds` | `sound` | Hold |

@@ -1,3 +1,5 @@
+using Serilog.Core;
+using Serilog.Events;
 using Sip2Nostr.CallerList;
 using Sip2Nostr.Config;
 using Sip2Nostr.Pipeline;
@@ -10,6 +12,8 @@ namespace Sip2Nostr.Tests;
 public class HoldStageTests
 {
     private readonly List<SendJob> _notices = [];
+    private readonly CalleeLine _line = new();
+    private readonly WaitingForLineSink _waitingForLine = new();
 
     private Task<StageResult> HoldAsync(
         HoldConfig hold,
@@ -20,7 +24,8 @@ public class HoldStageTests
         var gate = new CallerListGate(
             [new ConfigCallerListProvider(list ?? new CallerListConfig(), denyUnlisted: false, Serilog.Core.Logger.None)],
             Serilog.Core.Logger.None);
-        var stage = new HoldStage(hold, gate, _notices.Add, Path.GetTempPath(), Serilog.Core.Logger.None);
+        var logger = new Serilog.LoggerConfiguration().WriteTo.Sink(_waitingForLine).CreateLogger();
+        var stage = new HoldStage(hold, gate, _line, _notices.Add, Path.GetTempPath(), logger);
         return stage.RunAsync((call ?? new CallPipelineTests.FakeCall("493000")).Call, ct).WaitAsync(TimeSpan.FromSeconds(10));
     }
 
@@ -102,6 +107,54 @@ public class HoldStageTests
         finally
         {
             File.Delete(soundPath);
+        }
+    }
+
+    [Fact]
+    public async Task BusyCalleeKeepsTheCallerOnHoldUntilTheLineIsFree()
+    {
+        await _line.AcquireAsync("other-call", CancellationToken.None);
+        var call = new CallPipelineTests.FakeCall("493000");
+
+        var holding = HoldAsync(new HoldConfig { DelaySeconds = 1 }, call);
+        await _waitingForLine.Reached.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(holding.IsCompleted);
+
+        _line.Release("other-call");
+
+        Assert.Equal(StageResult.Continue, await holding);
+        Assert.True(_line.AcquireAsync(call.Call.CallId, CancellationToken.None).IsCompletedSuccessfully);
+    }
+
+    [Fact]
+    public async Task CallerHangingUpWhileWaitingForTheLineLeavesItWithTheOtherCall()
+    {
+        await _line.AcquireAsync("other-call", CancellationToken.None);
+        var call = new CallPipelineTests.FakeCall("493000");
+
+        var holding = HoldAsync(new HoldConfig { DelaySeconds = 1 }, call);
+        await _waitingForLine.Reached.WaitAsync(TimeSpan.FromSeconds(5));
+        call.RemoteHangUp();
+
+        Assert.Equal(StageResult.Done, await holding);
+        var next = _line.AcquireAsync("next-call", CancellationToken.None);
+        Assert.False(next.IsCompleted);
+        _line.Release("other-call");
+        await next.WaitAsync(TimeSpan.FromSeconds(1));
+    }
+
+    private sealed class WaitingForLineSink : ILogEventSink
+    {
+        private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Reached => _reached.Task;
+
+        public void Emit(LogEvent logEvent)
+        {
+            if (logEvent.MessageTemplate.Text.StartsWith("Callee is on another call", StringComparison.Ordinal))
+            {
+                _reached.TrySetResult();
+            }
         }
     }
 }

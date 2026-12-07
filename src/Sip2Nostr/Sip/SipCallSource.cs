@@ -32,20 +32,22 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
         [new ConfigCallerListProvider(config.CallerList, !config.HoldActive, logger.ForContext<ConfigCallerListProvider>())],
         logger.ForContext<CallerListGate>());
     private SIPRegistrationUserAgent? _registration;
-    private SIPUserAgent? _userAgent;
+    private readonly ConcurrentDictionary<string, SIPUserAgent> _calls = new();
     private IPAddress _localMediaAddress = IPAddress.Any;
     private bool _registerRequestSent;
     private bool _registerResponseReceived;
     private bool _hasLoggedOperational;
     private string? _contactHost;
     private readonly ConcurrentDictionary<string, byte> _loggedInviteCallIds = new();
-    private int _callInProgress;
+    private int _activeCalls;
+    private CancellationToken _ct;
 
     private Func<Call, Task> _onIncomingCall = _ => Task.CompletedTask;
 
     public async Task StartAsync(Func<Call, Task> onIncomingCall, CancellationToken ct)
     {
         _onIncomingCall = onIncomingCall;
+        _ct = ct;
         logger.Information("Starting SIP transport on UDP {ListenEndpoint}.", "0.0.0.0:5060");
         InstallSipTraceLogging();
 
@@ -94,52 +96,7 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
             registrar);
         InstallSipUriResolver(providerEndpoint);
 
-        _userAgent = new SIPUserAgent(_sipTransport, null, true, null);
-        _userAgent.OnIncomingCall += (_, req) => HandleIncomingCall(req, ct);
-
-        // SIPUserAgent raises OnIncomingCall only while it has no dialogue;
-        // once a call is answered it drops any new INVITE without a
-        // response, so the busy reply for that case has to come from here.
-        _sipTransport.SIPTransportRequestReceived += (_, _, request) =>
-        {
-            if (request.Method == SIPMethodsEnum.INVITE &&
-                request.Header.To?.ToTag is null &&
-                string.IsNullOrWhiteSpace(request.Header.Replaces) &&
-                _userAgent.Dialogue is { } dialogue &&
-                request.Header.CallId != dialogue.CallId)
-            {
-                RejectBusy(request);
-            }
-
-            return Task.CompletedTask;
-        };
-        _userAgent.OnTransactionStateChange += transaction =>
-        {
-            logger.Information(
-                "SIP transaction state changed: {TransactionId}; method: {Method}; state: {State}.",
-                transaction.TransactionId,
-                transaction.TransactionRequest?.Method,
-                transaction.TransactionState);
-        };
-        _userAgent.OnTransactionTraceMessage += (transaction, message) =>
-        {
-            logger.Information(
-                "SIP transaction trace: {TransactionId}; method: {Method}; {Message}",
-                transaction.TransactionId,
-                transaction.TransactionRequest?.Method,
-                message);
-        };
-        _userAgent.ServerCallCancelled += (_, cancelRequest) =>
-        {
-            logger.Information(
-                "SIP server call cancelled by remote party; call-id: {CallId}; reason: {Reason}.",
-                cancelRequest.Header.CallId,
-                cancelRequest.Header.Reason);
-        };
-        _userAgent.ServerCallRingTimeout += _ =>
-        {
-            logger.Warning("SIP server call ring timeout.");
-        };
+        _sipTransport.SIPTransportRequestReceived += OnRequestReceived;
         logger.Information("SIP user agent is ready for inbound INVITE requests.");
 
         _registration = new SIPRegistrationUserAgent(
@@ -209,6 +166,82 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
         _ = MonitorRegistrationStartupAsync(_registration, ct);
     }
 
+    private Task OnRequestReceived(SIPEndPoint localEndPoint, SIPEndPoint remoteEndPoint, SIPRequest request)
+    {
+        var calls = _calls.Select(call => new ActiveCall(call.Key, call.Value.Dialogue?.CallId)).ToArray();
+        switch (SipRequestRouter.Route(request, calls))
+        {
+            case RequestRoute.NewCall:
+                HandleIncomingCall(request, _ct);
+                return Task.CompletedTask;
+            case RequestRoute.LoopDetected:
+                return Respond(request, SIPResponseStatusCodesEnum.LoopDetected);
+            case RequestRoute.CallDoesNotExist:
+                return Respond(request, SIPResponseStatusCodesEnum.CallLegTransactionDoesNotExist);
+            case RequestRoute.MethodNotAllowed:
+                return Respond(request, SIPResponseStatusCodesEnum.MethodNotAllowed);
+            case RequestRoute.NotImplemented:
+                return Respond(request, SIPResponseStatusCodesEnum.NotImplemented);
+            default:
+                return Task.CompletedTask;
+        }
+    }
+
+    private Task Respond(SIPRequest request, SIPResponseStatusCodesEnum status)
+    {
+        logger.Information(
+            "Answering {Method} for call-id {SipCallId} with {Status}.",
+            request.Method,
+            request.Header.CallId,
+            status);
+        if (request.Method == SIPMethodsEnum.INVITE)
+        {
+            RejectInvite(request, status);
+            return Task.CompletedTask;
+        }
+
+        var response = SIPResponse.GetResponse(request, status, null);
+        if (status == SIPResponseStatusCodesEnum.MethodNotAllowed)
+        {
+            response.Header.Allow = SipRequestRouter.Allow;
+        }
+
+        return _sipTransport.SendResponseAsync(response);
+    }
+
+    private SIPUserAgent CreateUserAgent()
+    {
+        var ua = new SIPUserAgent(_sipTransport, null, false, null);
+        ua.OnTransactionStateChange += transaction =>
+        {
+            logger.Information(
+                "SIP transaction state changed: {TransactionId}; method: {Method}; state: {State}.",
+                transaction.TransactionId,
+                transaction.TransactionRequest?.Method,
+                transaction.TransactionState);
+        };
+        ua.OnTransactionTraceMessage += (transaction, message) =>
+        {
+            logger.Information(
+                "SIP transaction trace: {TransactionId}; method: {Method}; {Message}",
+                transaction.TransactionId,
+                transaction.TransactionRequest?.Method,
+                message);
+        };
+        ua.ServerCallCancelled += (_, cancelRequest) =>
+        {
+            logger.Information(
+                "SIP server call cancelled by remote party; call-id: {CallId}; reason: {Reason}.",
+                cancelRequest.Header.CallId,
+                cancelRequest.Header.Reason);
+        };
+        ua.ServerCallRingTimeout += _ =>
+        {
+            logger.Warning("SIP server call ring timeout.");
+        };
+        return ua;
+    }
+
     private void HandleIncomingCall(SIPRequest inviteRequest, CancellationToken ct)
     {
         logger.Information(
@@ -216,13 +249,23 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
             inviteRequest.URI,
             inviteRequest.Header.From?.FromURI);
 
-        if (Interlocked.CompareExchange(ref _callInProgress, 1, 0) != 0)
+        if (Interlocked.Increment(ref _activeCalls) > config.Sip.MaxConcurrentCalls)
         {
+            Interlocked.Decrement(ref _activeCalls);
             RejectBusy(inviteRequest);
             return;
         }
 
-        _ = HandleIncomingCallSafeAsync(inviteRequest, ct);
+        var ua = CreateUserAgent();
+        if (!_calls.TryAdd(inviteRequest.Header.CallId, ua))
+        {
+            ua.Close();
+            Interlocked.Decrement(ref _activeCalls);
+            _ = Respond(inviteRequest, SIPResponseStatusCodesEnum.LoopDetected);
+            return;
+        }
+
+        _ = HandleIncomingCallSafeAsync(ua, inviteRequest, ct);
     }
 
     // Not ua.AcceptCall(...).Reject(...): AcceptCall sends 180 Ringing
@@ -230,21 +273,29 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
     // ringback.
     private void RejectBusy(SIPRequest inviteRequest)
     {
-        logger.Information("Already on a call; rejecting the call from {FromUri} as busy.", inviteRequest.Header.From?.FromURI);
+        logger.Information(
+            "Already on {MaxConcurrentCalls} call(s); rejecting the call from {FromUri} as busy.",
+            config.Sip.MaxConcurrentCalls,
+            inviteRequest.Header.From?.FromURI);
+        RejectInvite(inviteRequest, SIPResponseStatusCodesEnum.BusyHere);
+    }
+
+    private void RejectInvite(SIPRequest inviteRequest, SIPResponseStatusCodesEnum status)
+    {
         var transaction = new UASInviteTransaction(_sipTransport, inviteRequest, null);
-        var busy = SIPResponse.GetResponse(inviteRequest, SIPResponseStatusCodesEnum.BusyHere, null);
+        var response = SIPResponse.GetResponse(inviteRequest, status, null);
 
         // GetResponse reuses the request's To header, and nothing else
         // tags it when no 180 went out first.
-        busy.Header.To.ToTag = transaction.LocalTag;
-        transaction.SendFinalResponse(busy);
+        response.Header.To.ToTag ??= transaction.LocalTag;
+        transaction.SendFinalResponse(response);
     }
 
-    private async Task HandleIncomingCallSafeAsync(SIPRequest inviteRequest, CancellationToken ct)
+    private async Task HandleIncomingCallSafeAsync(SIPUserAgent ua, SIPRequest inviteRequest, CancellationToken ct)
     {
         try
         {
-            await AcceptAndRouteCallAsync(inviteRequest, ct);
+            await AcceptAndRouteCallAsync(ua, inviteRequest, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -256,13 +307,14 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
         }
         finally
         {
-            Volatile.Write(ref _callInProgress, 0);
+            ua.Close();
+            _calls.TryRemove(KeyValuePair.Create(inviteRequest.Header.CallId, ua));
+            Interlocked.Decrement(ref _activeCalls);
         }
     }
 
-    private async Task AcceptAndRouteCallAsync(SIPRequest inviteRequest, CancellationToken ct)
+    private async Task AcceptAndRouteCallAsync(SIPUserAgent ua, SIPRequest inviteRequest, CancellationToken ct)
     {
-        var ua = _userAgent!;
         logger.Information("Accepting SIP call for {RequestUri}.", inviteRequest.URI);
         LogInviteSdp(inviteRequest);
         var selectedAudioFormat = SelectOfferedG711Format(inviteRequest);
@@ -421,7 +473,11 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
     {
         logger.Information("Stopping SIP registration and transport; sending zero-expiry REGISTER to remove the binding.");
         _registration?.Stop(sendZeroExpiryRegister: true);
-        _userAgent?.Close();
+        foreach (var ua in _calls.Values)
+        {
+            ua.Close();
+        }
+
         _sipTransport.Shutdown();
         return ValueTask.CompletedTask;
     }
