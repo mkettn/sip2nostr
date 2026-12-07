@@ -218,7 +218,7 @@ try
     var voicemailDeliveryBackend = CreateVoicemailDeliveryBackend(config, Log.Logger);
     await using var voicemailSender = new VoicemailSender(config.Nostr, config.Voicemail, voicemailDeliveryBackend, Log.Logger.ForContext<VoicemailSender>());
 
-    var pipeline = CallPipeline.Build(config, voicemailSender, voicemailDeliveryBackend.RequiresPcm, Log.Logger);
+    var pipeline = CallPipeline.Build(config, voicemailSender, voicemailDeliveryBackend.RequiresPcm, holdSkip: null, Log.Logger);
 
     if (config.Nostr.Enabled)
     {
