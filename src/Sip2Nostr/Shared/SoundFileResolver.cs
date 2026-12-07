@@ -69,8 +69,15 @@ public static class SoundFileResolver
             // decode the same file at once, and neither may read a half-
             // written cache file.
             var partialPath = $"{cachePath}.{Guid.NewGuid():N}.partial";
-            File.WriteAllBytes(partialPath, pcmBytes);
-            File.Move(partialPath, cachePath, overwrite: true);
+            try
+            {
+                File.WriteAllBytes(partialPath, pcmBytes);
+                File.Move(partialPath, cachePath, overwrite: true);
+            }
+            finally
+            {
+                File.Delete(partialPath);
+            }
 
             logger?.Information("Decoded {SoundPath} to raw 8 kHz PCM at {ConvertedSoundPath}.", soundPath, cachePath);
             return (cachePath, null);

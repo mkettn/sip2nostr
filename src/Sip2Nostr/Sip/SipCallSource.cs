@@ -166,28 +166,47 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
         _ = MonitorRegistrationStartupAsync(_registration, ct);
     }
 
-    // Each call gets its own SIPUserAgent, which only handles requests in its
-    // own dialogue, so a new INVITE, or a request for no call at all, is
-    // answered here.
     private Task OnRequestReceived(SIPEndPoint localEndPoint, SIPEndPoint remoteEndPoint, SIPRequest request)
     {
+        var calls = _calls.Select(call => new ActiveCall(call.Key, call.Value.Dialogue?.CallId)).ToArray();
+        switch (SipRequestRouter.Route(request, calls))
+        {
+            case RequestRoute.NewCall:
+                HandleIncomingCall(request, _ct);
+                return Task.CompletedTask;
+            case RequestRoute.LoopDetected:
+                return Respond(request, SIPResponseStatusCodesEnum.LoopDetected);
+            case RequestRoute.CallDoesNotExist:
+                return Respond(request, SIPResponseStatusCodesEnum.CallLegTransactionDoesNotExist);
+            case RequestRoute.MethodNotAllowed:
+                return Respond(request, SIPResponseStatusCodesEnum.MethodNotAllowed);
+            case RequestRoute.NotImplemented:
+                return Respond(request, SIPResponseStatusCodesEnum.NotImplemented);
+            default:
+                return Task.CompletedTask;
+        }
+    }
+
+    private Task Respond(SIPRequest request, SIPResponseStatusCodesEnum status)
+    {
+        logger.Information(
+            "Answering {Method} for call-id {SipCallId} with {Status}.",
+            request.Method,
+            request.Header.CallId,
+            status);
         if (request.Method == SIPMethodsEnum.INVITE)
         {
-            // An INVITE with Replaces while a call is up belongs to that
-            // call's attended transfer, which its own user agent handles.
-            if (request.Header.To?.ToTag is null &&
-                (string.IsNullOrWhiteSpace(request.Header.Replaces) || _calls.IsEmpty))
-            {
-                HandleIncomingCall(request, _ct);
-            }
-        }
-        else if (request.Method != SIPMethodsEnum.ACK && !_calls.ContainsKey(request.Header.CallId))
-        {
-            return _sipTransport.SendResponseAsync(
-                SIPResponse.GetResponse(request, SIPResponseStatusCodesEnum.MethodNotAllowed, null));
+            RejectInvite(request, status);
+            return Task.CompletedTask;
         }
 
-        return Task.CompletedTask;
+        var response = SIPResponse.GetResponse(request, status, null);
+        if (status == SIPResponseStatusCodesEnum.MethodNotAllowed)
+        {
+            response.Header.Allow = SipRequestRouter.Allow;
+        }
+
+        return _sipTransport.SendResponseAsync(response);
     }
 
     private SIPUserAgent CreateUserAgent()
@@ -237,7 +256,16 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
             return;
         }
 
-        _ = HandleIncomingCallSafeAsync(inviteRequest, ct);
+        var ua = CreateUserAgent();
+        if (!_calls.TryAdd(inviteRequest.Header.CallId, ua))
+        {
+            ua.Close();
+            Interlocked.Decrement(ref _activeCalls);
+            _ = Respond(inviteRequest, SIPResponseStatusCodesEnum.LoopDetected);
+            return;
+        }
+
+        _ = HandleIncomingCallSafeAsync(ua, inviteRequest, ct);
     }
 
     // Not ua.AcceptCall(...).Reject(...): AcceptCall sends 180 Ringing
@@ -249,19 +277,22 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
             "Already on {MaxConcurrentCalls} call(s); rejecting the call from {FromUri} as busy.",
             config.Sip.MaxConcurrentCalls,
             inviteRequest.Header.From?.FromURI);
+        RejectInvite(inviteRequest, SIPResponseStatusCodesEnum.BusyHere);
+    }
+
+    private void RejectInvite(SIPRequest inviteRequest, SIPResponseStatusCodesEnum status)
+    {
         var transaction = new UASInviteTransaction(_sipTransport, inviteRequest, null);
-        var busy = SIPResponse.GetResponse(inviteRequest, SIPResponseStatusCodesEnum.BusyHere, null);
+        var response = SIPResponse.GetResponse(inviteRequest, status, null);
 
         // GetResponse reuses the request's To header, and nothing else
         // tags it when no 180 went out first.
-        busy.Header.To.ToTag = transaction.LocalTag;
-        transaction.SendFinalResponse(busy);
+        response.Header.To.ToTag ??= transaction.LocalTag;
+        transaction.SendFinalResponse(response);
     }
 
-    private async Task HandleIncomingCallSafeAsync(SIPRequest inviteRequest, CancellationToken ct)
+    private async Task HandleIncomingCallSafeAsync(SIPUserAgent ua, SIPRequest inviteRequest, CancellationToken ct)
     {
-        var ua = CreateUserAgent();
-        _calls[inviteRequest.Header.CallId] = ua;
         try
         {
             await AcceptAndRouteCallAsync(ua, inviteRequest, ct);
@@ -277,7 +308,7 @@ public sealed class SipCallSource(AppConfig config, ILogger logger) : IAsyncDisp
         finally
         {
             ua.Close();
-            _calls.TryRemove(inviteRequest.Header.CallId, out _);
+            _calls.TryRemove(KeyValuePair.Create(inviteRequest.Header.CallId, ua));
             Interlocked.Decrement(ref _activeCalls);
         }
     }

@@ -129,13 +129,10 @@ public sealed class HoldStage(
         finally
         {
             stop.Cancel();
-            source.CancelSendAudioFromStream();
-            await source.CloseAudio();
-            stream?.Dispose();
 
-            // Settled before returning, so a wait that won the race against
-            // the cancel has recorded its ownership before the caller
-            // decides whether to release it.
+            // Settled first, so a wait that won the race against the cancel
+            // has recorded its ownership before anything below can throw and
+            // before the caller decides whether to release it.
             if (line is not null)
             {
                 try
@@ -146,6 +143,10 @@ public sealed class HoldStage(
                 {
                 }
             }
+
+            source.CancelSendAudioFromStream();
+            await source.CloseAudio();
+            stream?.Dispose();
         }
     }
 

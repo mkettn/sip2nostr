@@ -52,8 +52,17 @@ something is actually ready to take the call.
    `SIPUserAgent`, which only handles requests in its own dialogue. The
    line takes up to `[sip].max_concurrent_calls` calls at once (default
    1); past that, an `INVITE` gets `486 Busy Here` straight away, without
-   ringing it first. A request that belongs to no call gets
-   `405 Method Not Allowed` from the same handler. Otherwise the call is
+   ringing it first. Sharing the transport means a call's
+   `SIPUserAgent` stays silent about any request it doesn't implement, so
+   `Sip/SipRequestRouter.cs` decides the response for everything else:
+   `501 Not Implemented` for an in-dialogue request the user agent
+   ignores (an `UPDATE` session-timer refresh, `INFO`), which would
+   otherwise time out and drop the call; `481 Call/Transaction Does Not
+   Exist` for a `BYE`, `CANCEL` or in-dialogue request for no call;
+   `482 Loop Detected` for a second `INVITE` with an active call's Call-ID;
+   and `405 Method Not Allowed` (with `Allow`) for anything else, such as
+   an out-of-dialogue `OPTIONS` ping or an early-dialogue request to a
+   call that's still ringing. Otherwise the call is
    handled by `SipCallSource.AcceptAndRouteCallAsync`, and it stops
    counting against the limit once that returns - after every stage is
    done with the call and it's hung up. Whether your provider actually

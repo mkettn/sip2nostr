@@ -7,7 +7,7 @@ using Sip2Nostr.Voicemail;
 
 namespace Sip2Nostr.Pipeline;
 
-public sealed class CallPipeline(IReadOnlyList<ICallStage> stages, ILogger logger)
+public sealed class CallPipeline(IReadOnlyList<ICallStage> stages, ILogger logger, CalleeLine? calleeLine = null)
 {
     private readonly ConcurrentDictionary<string, Task> _running = new();
 
@@ -49,7 +49,7 @@ public sealed class CallPipeline(IReadOnlyList<ICallStage> stages, ILogger logge
                 logger.ForContext<VoicemailStage>()));
         }
 
-        return new CallPipeline(stages, logger.ForContext<CallPipeline>());
+        return new CallPipeline(stages, logger.ForContext<CallPipeline>(), calleeLine);
     }
 
     public async Task HandleAsync(Call call, CancellationToken ct)
@@ -105,6 +105,10 @@ public sealed class CallPipeline(IReadOnlyList<ICallStage> stages, ILogger logge
         }
         finally
         {
+            // The stages release the line themselves; this catches a stage
+            // that threw while holding it, which would otherwise keep every
+            // later call from reaching the callee until a restart.
+            calleeLine?.Release(call.CallId);
             await call.HangupAsync();
         }
     }

@@ -122,6 +122,17 @@ public class CallPipelineTests
         await b;
     }
 
+    [Fact]
+    public async Task AStageThatThrowsWhileHoldingTheCalleeLineStillFreesIt()
+    {
+        var line = new CalleeLine();
+        var pipeline = new CallPipeline([new LineTakingThrowingStage(line)], new LoggerConfiguration().CreateLogger(), line);
+
+        await pipeline.HandleAsync(new FakeCall(callId: "a").Call, CancellationToken.None);
+
+        await line.AcquireAsync("b", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(1));
+    }
+
     [Theory]
     [InlineData(false, true, true, new[] { typeof(LocalTestAudioStage) })]
     [InlineData(true, false, false, new[] { typeof(NosCallStage) })]
@@ -171,6 +182,15 @@ public class CallPipelineTests
         {
             await gate;
             return StageResult.Done;
+        }
+    }
+
+    private sealed class LineTakingThrowingStage(CalleeLine line) : ICallStage
+    {
+        public async Task<StageResult> RunAsync(Call call, CancellationToken ct)
+        {
+            await line.AcquireAsync(call.CallId, ct);
+            throw new InvalidOperationException("stage failed");
         }
     }
 
