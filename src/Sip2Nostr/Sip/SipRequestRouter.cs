@@ -78,12 +78,20 @@ public static class SipRequestRouter
             return RequestRoute.CallDoesNotExist;
         }
 
+        // Includes a BYE that crosses ours: the user agent drops its
+        // dialogue the moment it hangs up, before the call is gone from the
+        // list.
+        if (method == SIPMethodsEnum.BYE)
+        {
+            return RequestRoute.CallDoesNotExist;
+        }
+
         // A ringing call's early dialogue, e.g. an UPDATE before the answer.
         if (calls.Any(call => call.InviteCallId == callId))
         {
             return RequestRoute.MethodNotAllowed;
         }
 
-        return method == SIPMethodsEnum.BYE || inDialogue ? RequestRoute.CallDoesNotExist : RequestRoute.MethodNotAllowed;
+        return inDialogue ? RequestRoute.CallDoesNotExist : RequestRoute.MethodNotAllowed;
     }
 }

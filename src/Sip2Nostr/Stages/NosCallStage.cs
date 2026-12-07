@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Serilog;
 using SIPSorcery.Net;
 using Sip2Nostr.Config;
@@ -16,10 +17,11 @@ public sealed class NosCallStage(
 {
     public async Task<StageResult> RunAsync(Call call, CancellationToken ct)
     {
-        // Started before waiting for the line, so a caller who waits for the
-        // callee to be free still reaches voicemail ring_timeout_seconds
+        // Time spent waiting for the callee to be free comes off the ring
+        // timeout, so a caller still reaches voicemail ring_timeout_seconds
         // after they started ringing, not that long after the line freed up.
-        var ringTimeoutTask = ringTimeoutSeconds is int seconds
+        var waitStarted = Stopwatch.GetTimestamp();
+        var waitTimeoutTask = ringTimeoutSeconds is int seconds
             ? Task.Delay(TimeSpan.FromSeconds(seconds), ct)
             : null;
 
@@ -29,7 +31,7 @@ public sealed class NosCallStage(
         {
             logger.Information("Callee is on another call; call {CallId} keeps ringing until they're free.", call.CallId);
             await Task.WhenAny(
-                new[] { line, call.WhenRemoteHungUp, Task.Delay(Timeout.Infinite, stopWaiting.Token), ringTimeoutTask }
+                new[] { line, call.WhenRemoteHungUp, Task.Delay(Timeout.Infinite, stopWaiting.Token), waitTimeoutTask }
                     .OfType<Task>());
             stopWaiting.Cancel();
         }
@@ -56,13 +58,16 @@ public sealed class NosCallStage(
                 return StageResult.Done;
             }
 
-            if (ringTimeoutTask is { IsCompleted: true })
+            if (waitTimeoutTask is { IsCompleted: true })
             {
                 logger.Information("Ring timeout for call {CallId} elapsed just as the callee became free; continuing.", call.CallId);
                 return StageResult.Continue;
             }
 
-            return await RingAsync(call, ringTimeoutTask, ct);
+            var ringTimeout = ringTimeoutSeconds is int ringSeconds
+                ? TimeSpan.FromSeconds(ringSeconds) - Stopwatch.GetElapsedTime(waitStarted)
+                : (TimeSpan?)null;
+            return await RingAsync(call, ringTimeout, ct);
         }
         finally
         {
@@ -70,7 +75,7 @@ public sealed class NosCallStage(
         }
     }
 
-    private async Task<StageResult> RingAsync(Call call, Task? ringTimeoutTask, CancellationToken ct)
+    private async Task<StageResult> RingAsync(Call call, TimeSpan? ringTimeout, CancellationToken ct)
     {
         // Matched to the SIP leg's codec, not a fixed choice: RTP frames
         // are relayed unchanged between the two legs (see docs/pipeline.md),
@@ -124,10 +129,13 @@ public sealed class NosCallStage(
             await signaling.SendOfferAsync(offer.sdp);
 
             var answerTask = signaling.WaitForAnswerAsync(ct);
+            var ringTimeoutTask = ringTimeout is TimeSpan remaining
+                ? Task.Delay(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, ct)
+                : null;
             logger.Information(
                 "Waiting for WebRTC SDP answer over Nostr for call {CallId}{RingTimeout}.",
                 call.CallId,
-                ringTimeoutSeconds is int s ? $" (up to {s}s before declining)" : string.Empty);
+                ringTimeout is TimeSpan r ? $" (up to {Math.Max(0, r.TotalSeconds):F0}s before declining)" : string.Empty);
 
             // calleeHangup is in here even without a ring timeout: a
             // callee who declines or hangs up while their device is

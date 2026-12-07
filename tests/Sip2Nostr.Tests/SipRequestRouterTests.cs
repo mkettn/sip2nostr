@@ -56,6 +56,10 @@ public class SipRequestRouterTests
         Assert.Equal(RequestRoute.CallDoesNotExist, Route(Request(method, "gone", inDialogue)));
 
     [Fact]
+    public void ByeCrossingOursGets481() =>
+        Assert.Equal(RequestRoute.CallDoesNotExist, Route(Request(SIPMethodsEnum.BYE, "ringing", inDialogue: true)));
+
+    [Fact]
     public void OutOfDialogueOptionsGets405() =>
         Assert.Equal(RequestRoute.MethodNotAllowed, Route(Request(SIPMethodsEnum.OPTIONS, "probe")));
 
