@@ -12,7 +12,6 @@ public sealed class PayPalIpnListener : IAsyncDisposable
 {
     private const int MaxBodyBytes = 64 * 1024;
     private const int MaxHandlers = 16;
-    private const int VerifyAttempts = 3;
     private static readonly TimeSpan BodyTimeout = TimeSpan.FromSeconds(10);
 
     // PayPal resends a notification for up to four days.
@@ -82,15 +81,33 @@ public sealed class PayPalIpnListener : IAsyncDisposable
             // letting a flood of posts each start a postback.
             if (!_handlers.Wait(0))
             {
-                context.Response.StatusCode = (int)HttpStatusCode.ServiceUnavailable;
-                context.Response.Close();
+                try
+                {
+                    context.Response.StatusCode = (int)HttpStatusCode.ServiceUnavailable;
+                    context.Response.Close();
+                }
+                catch (Exception exception)
+                {
+                    _logger.Debug(exception, "Turning away a PayPal payment notification failed.");
+                }
+
                 continue;
             }
 
-            var handling = HandleSafeAsync(context);
+            // Tracked before it starts, so WhenIdle never misses a handler
+            // that finished its first part synchronously.
+            var tracked = new TaskCompletionSource();
+            var handling = HandleWhenTrackedAsync(tracked.Task, context);
             _inFlight.TryAdd(handling, 0);
             _ = handling.ContinueWith(done => _inFlight.TryRemove(done, out _), TaskScheduler.Default);
+            tracked.SetResult();
         }
+    }
+
+    private async Task HandleWhenTrackedAsync(Task tracked, HttpListenerContext context)
+    {
+        await tracked.ConfigureAwait(false);
+        await HandleSafeAsync(context);
     }
 
     private async Task HandleSafeAsync(HttpListenerContext context)
@@ -112,17 +129,17 @@ public sealed class PayPalIpnListener : IAsyncDisposable
         }
     }
 
+    // Answered only once PayPal has confirmed the message or said it's
+    // not genuine: PayPal stops resending on a 200, so anything that goes
+    // wrong before then leaves the 500 for it to try again later.
     private async Task HandleAsync(HttpListenerContext context)
     {
-        byte[]? body;
-        using (context.Response)
-        {
-            body = context.Request.HttpMethod == "POST" ? await ReadBodyAsync(context.Request) : null;
-            context.Response.StatusCode = body is null ? (int)HttpStatusCode.BadRequest : (int)HttpStatusCode.OK;
-        }
-
+        using var response = context.Response;
+        response.StatusCode = (int)HttpStatusCode.InternalServerError;
+        var body = context.Request.HttpMethod == "POST" ? await ReadBodyAsync(context.Request) : null;
         if (body is null)
         {
+            response.StatusCode = (int)HttpStatusCode.BadRequest;
             return;
         }
 
@@ -130,14 +147,24 @@ public sealed class PayPalIpnListener : IAsyncDisposable
 
         // Anyone who finds the URL can post here; only PayPal's answer
         // to the unchanged message makes it a payment.
-        var verified = await VerifyAsync(body);
-        if (verified is not true)
+        bool verified;
+        try
+        {
+            verified = await PostBackAsync(body);
+        }
+        catch (Exception exception) when (!_stop.IsCancellationRequested)
         {
             _logger.Warning(
-                verified is null
-                    ? "PayPal couldn't be asked to confirm payment notification {UnverifiedTransactionId}; check it in your PayPal account."
-                    : "Ignoring payment notification {UnverifiedTransactionId}: PayPal didn't confirm it.",
+                exception,
+                "PayPal couldn't be asked to confirm payment notification {UnverifiedTransactionId}; it will resend it.",
                 fields.GetValueOrDefault("txn_id"));
+            return;
+        }
+
+        response.StatusCode = (int)HttpStatusCode.OK;
+        if (!verified)
+        {
+            _logger.Warning("Ignoring payment notification {UnverifiedTransactionId}: PayPal didn't confirm it.", fields.GetValueOrDefault("txn_id"));
             return;
         }
 
@@ -148,8 +175,8 @@ public sealed class PayPalIpnListener : IAsyncDisposable
             return;
         }
 
-        // PayPal resends a notification until it gets a 200 it saw, so the
-        // same payment can arrive twice.
+        // PayPal can resend a notification whose 200 didn't reach it, so
+        // the same payment can arrive twice.
         if (!FirstTimeSeen(fields.GetValueOrDefault("txn_id") ?? string.Empty))
         {
             return;
@@ -176,30 +203,6 @@ public sealed class PayPalIpnListener : IAsyncDisposable
         }
 
         return buffer.ToArray();
-    }
-
-    // Null when PayPal couldn't be reached: the 200 already went out, so
-    // PayPal won't resend, and a dropped postback would lose a payment.
-    private async Task<bool?> VerifyAsync(byte[] body)
-    {
-        for (var attempt = 1; attempt <= VerifyAttempts; attempt++)
-        {
-            try
-            {
-                return await PostBackAsync(body);
-            }
-            catch (Exception exception) when (!_stop.IsCancellationRequested)
-            {
-                _logger.Warning(exception, "Asking PayPal to confirm a payment notification failed (attempt {Attempt} of {Attempts}).", attempt, VerifyAttempts);
-            }
-
-            if (attempt < VerifyAttempts)
-            {
-                await Task.Delay(TimeSpan.FromSeconds(5 * attempt), _stop.Token);
-            }
-        }
-
-        return null;
     }
 
     private async Task<bool> PostBackAsync(byte[] body)

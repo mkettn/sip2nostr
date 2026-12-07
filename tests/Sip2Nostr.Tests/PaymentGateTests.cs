@@ -171,6 +171,20 @@ public class PaymentGateTests
         Assert.False(skipped.IsCompleted);
     }
 
+    [Theory]
+    [InlineData("INVALID", HttpStatusCode.OK)]
+    [InlineData(null, HttpStatusCode.InternalServerError)]
+    public async Task TheListenerAnswersOnlyOncePayPalHasAnswered(string? answer, HttpStatusCode expected)
+    {
+        var verifier = new FakePayPal(answer);
+
+        await using var listener = StartListener(verifier, out var url);
+        using var client = new HttpClient();
+        var response = await client.PostAsync(url, new StringContent(Ipn(), Encoding.ASCII, "application/x-www-form-urlencoded"));
+
+        Assert.Equal(expected, response.StatusCode);
+    }
+
     private PayPalIpnListener StartListener(FakePayPal verifier, out string url)
     {
         var probe = new TcpListener(IPAddress.Loopback, 0);
@@ -212,7 +226,7 @@ public class PaymentGateTests
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
-    private sealed class FakePayPal(string answer) : HttpMessageHandler
+    private sealed class FakePayPal(string? answer) : HttpMessageHandler
     {
         private readonly object _lock = new();
         private readonly List<(int Count, TaskCompletionSource Reached)> _waits = [];
@@ -250,7 +264,9 @@ public class PaymentGateTests
                 }
             }
 
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(answer) };
+            return answer is null
+                ? throw new HttpRequestException("PayPal unreachable")
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(answer) };
         }
     }
 }

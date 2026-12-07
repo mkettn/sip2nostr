@@ -31,15 +31,16 @@ A `listen` address that can't be listened on is a startup error.
 
 ## Which payments count
 
-`Payment/PayPalIpnListener.cs` answers every notification with `200` and
-then posts it back to PayPal unchanged (`cmd=_notify-validate`); only a
+`Payment/PayPalIpnListener.cs` posts every notification back to PayPal
+unchanged (`cmd=_notify-validate`) before answering it, and only a
 message PayPal answers `VERIFIED` is looked at. Anyone who finds the URL
 can post to it, so this check is what keeps a made-up notification from
-skipping a hold. PayPal doesn't resend a notification it got a `200`
-for, so a postback that fails is tried three times; if PayPal still
-can't be reached, the warning names the notification's `txn_id` for you
-to look up. At most 16 notifications are handled at once; more get `503`,
-which PayPal resends later. `Payment/PayPalIpn.cs` then requires all of:
+skipping a hold. PayPal stops resending a notification once it gets a
+`200`, so that only goes out once PayPal has answered `VERIFIED` or
+`INVALID`; if PayPal can't be reached, the body can't be read, or
+sip2nostr is shutting down, the answer is `500` and PayPal resends it
+later. At most 16 notifications are handled at once; more get `503`.
+`Payment/PayPalIpn.cs` then requires all of:
 
 - `payment_status` is `Completed` - a pending payment counts once PayPal
   sends its completion;

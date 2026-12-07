@@ -121,7 +121,7 @@ public sealed class HoldStage(
                 return;
             }
 
-            if (!finished.IsCompleted)
+            if (skipped.IsCompletedSuccessfully)
             {
                 logger.Information("Hold of call {CallId} skipped; ringing over Nostr early.", call.CallId);
             }
