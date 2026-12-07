@@ -22,9 +22,9 @@ public static partial class PayPalIpn
         return fields;
     }
 
-    // Returns the phone number the payment pays for, or null with the
+    // Returns the phone numbers in the payment's note, or null with the
     // reason it doesn't count.
-    public static string? PaidNumber(IReadOnlyDictionary<string, string> fields, PayPalConfig config, out string reason)
+    public static IReadOnlyList<string>? PaidNumbers(IReadOnlyDictionary<string, string> fields, PayPalConfig config, out string reason)
     {
         if (Field(fields, "payment_status") != "Completed")
         {
@@ -51,30 +51,24 @@ public static partial class PayPalIpn
             return null;
         }
 
-        var number = NumberInNote(Field(fields, "memo"));
-        if (number is null)
+        // PayPal documents memo for the note, and transaction_subject as
+        // "a note or memo" in newer messages; which one a payment from the
+        // app fills isn't documented, so both are read.
+        var numbers = NumbersInNote(Field(fields, "memo")).Concat(NumbersInNote(Field(fields, "transaction_subject"))).Distinct().ToList();
+        if (numbers.Count == 0)
         {
             reason = "its note holds no phone number";
             return null;
         }
 
         reason = string.Empty;
-        return number;
+        return numbers;
     }
 
-    public static string? NumberInNote(string note)
-    {
-        foreach (Match candidate in PhoneNumberPattern().Matches(note))
-        {
-            var number = PhoneNumberNormalizer.Normalize(candidate.Value);
-            if (number.TrimStart('0').Length >= PaymentGate.MinNumberDigits)
-            {
-                return number;
-            }
-        }
-
-        return null;
-    }
+    public static IEnumerable<string> NumbersInNote(string note) =>
+        PhoneNumberPattern().Matches(note.Replace("(0)", string.Empty, StringComparison.Ordinal))
+            .Select(candidate => PhoneNumberNormalizer.Normalize(candidate.Value))
+            .Where(number => number.TrimStart('0').Length >= PaymentGate.MinNumberDigits);
 
     private static string Field(IReadOnlyDictionary<string, string> fields, string key) =>
         fields.TryGetValue(key, out var value) ? value : string.Empty;

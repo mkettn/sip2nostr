@@ -15,12 +15,12 @@ instructions do, so give `delay_seconds` enough time to pay as well.
 
 ## Setting it up
 
-1. Use a PayPal account that can receive IPN messages (a business
-   account), and turn IPN on in its settings with your notification URL,
-   e.g. `https://example.com/paypal/ipn/`.
-2. Forward that URL to `[paypal].listen` with your HTTPS reverse proxy.
-   sip2nostr listens on plain HTTP (`http://127.0.0.1:8089/paypal/ipn/`
-   by default); PayPal only posts to HTTPS.
+1. Turn IPN on in your PayPal account's settings with your notification
+   URL, e.g. `https://example.com/paypal/ipn/`.
+2. Forward that URL to `[paypal].listen` with a reverse proxy.
+   sip2nostr itself only listens on plain HTTP
+   (`http://127.0.0.1:8089/paypal/ipn/` by default), so the proxy is
+   where HTTPS ends.
 3. Set `[paypal].receiver_email` to the account's email address and
    `[paypal].min_amount` to the smallest payment that skips the hold, in
    `[paypal].currency` (default `"EUR"`). `[paypal].sandbox = true` checks
@@ -35,25 +35,38 @@ A `listen` address that can't be listened on is a startup error.
 then posts it back to PayPal unchanged (`cmd=_notify-validate`); only a
 message PayPal answers `VERIFIED` is looked at. Anyone who finds the URL
 can post to it, so this check is what keeps a made-up notification from
-skipping a hold. `Payment/PayPalIpn.cs` then requires all of:
+skipping a hold. PayPal doesn't resend a notification it got a `200`
+for, so a postback that fails is tried three times; if PayPal still
+can't be reached, the warning names the notification's `txn_id` for you
+to look up. At most 16 notifications are handled at once; more get `503`,
+which PayPal resends later. `Payment/PayPalIpn.cs` then requires all of:
 
 - `payment_status` is `Completed` - a pending payment counts once PayPal
   sends its completion;
 - `receiver_email` is `[paypal].receiver_email`, ignoring case;
 - `mc_currency` is `[paypal].currency` and `mc_gross` is at least
   `[paypal].min_amount`;
-- the note (`memo`) holds a phone number of at least 6 digits.
+- the note holds a phone number of at least 6 digits. PayPal documents
+  the note as `memo`, and newer messages also carry `transaction_subject`
+  ("a note or memo"); which one a payment sent from the PayPal app fills
+  isn't documented, so both are read.
 
-A payment is used once: PayPal resends a notification until it sees the
-`200`, so a repeated `txn_id` is ignored for a day.
+A payment is used once: PayPal resends a notification for up to four
+days until it sees the `200`, so a repeated `txn_id` is ignored for five
+days. That record is kept in memory, so a resend after a restart counts
+again.
 
 ## Matching the caller
 
-The number in the note is normalized like a caller ID (`docs/caller-allowlist.md`)
-and matches every caller ID that ends in it, after dropping one leading
-`0`: `030 123456` matches the caller ID `4930123456`, so callers can write
-their number the way they know it. Callers with no caller ID can't skip
-the hold.
+Every number in the note is normalized like a caller ID
+(`docs/caller-allowlist.md`, with a `(0)` such as in `+49 (0)30` dropped),
+and matches a caller ID when, after dropping one leading `0` from each,
+one ends in the other: `030 123456` matches the caller ID `4930123456`,
+and `+49 30 123456` matches `030123456` from a trunk that sends national
+numbers. So callers can write their number the way they know it, but
+it should stand on its own: digits run together across spaces, so
+`030 123456 2 EUR` reads as one number that matches nothing. Callers with
+no caller ID can't skip the hold.
 
 `Payment/PaymentGate.cs` is `HoldStage`'s `IHoldSkip`. A payment for a
 caller on hold ends their hold; otherwise it is kept for an hour and skips
@@ -69,4 +82,6 @@ another call (`docs/hold.md`).
   takes back a skip.
 - The DM to `target_npub` doesn't say the caller paid; PayPal tells you.
 - IPN is PayPal's older notification service. This hasn't been tried
-  against a live PayPal account yet.
+  against a live or sandbox PayPal account yet, so whether a note typed
+  in today's PayPal app reaches `memo` or `transaction_subject` is
+  unconfirmed.

@@ -1348,7 +1348,11 @@ public class ConfigLoaderTests
     [InlineData("enabled = true\nreceiver_email = \"me\"\nmin_amount = 1.5", "receiver_email")]
     [InlineData("enabled = true\nreceiver_email = \"me@example.com\"", "min_amount")]
     [InlineData("enabled = true\nreceiver_email = \"me@example.com\"\nmin_amount = 0.0", "min_amount")]
+    [InlineData("enabled = true\nreceiver_email = \"me@example.com\"\nmin_amount = nan", "min_amount")]
+    [InlineData("enabled = true\nreceiver_email = \"me@example.com\"\nmin_amount = inf", "min_amount")]
+    [InlineData("enabled = true\nreceiver_email = \"me@example.com\"\nmin_amount = 1e300", "min_amount")]
     [InlineData("enabled = true\nreceiver_email = \"me@example.com\"\nmin_amount = 1.5\ncurrency = \"eur\"", "currency")]
+    [InlineData("enabled = true\nreceiver_email = \"me@example.com\"\nmin_amount = 1.5\nlisten = \"https://127.0.0.1:8089/ipn/\"", "listen")]
     [InlineData("enabled = true\nreceiver_email = \"me@example.com\"\nmin_amount = 1.5\nlisten = \"http://127.0.0.1:8089/ipn\"", "listen")]
     [InlineData("enabled = true\nreceiver_email = \"me@example.com\"\nmin_amount = 1.5\nlisten = \"ftp://127.0.0.1/ipn/\"", "listen")]
     public void Load_InvalidPayPal_Throws(string body, string key) =>

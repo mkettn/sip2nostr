@@ -245,16 +245,16 @@ public static class ConfigLoader
             throw new ConfigurationException($"[paypal].currency must be a three-letter currency code such as \"EUR\", got \"{payPal.Currency}\".");
         }
 
-        if (payPal.MinAmount is not double amount || amount <= 0)
+        if (payPal.MinAmount is not double amount || !double.IsFinite(amount) || amount <= 0 || amount > (double)decimal.MaxValue)
         {
             throw new ConfigurationException("[paypal].min_amount must be set to the smallest payment that skips the hold, above 0.");
         }
 
         if (!Uri.TryCreate(payPal.Listen.Replace("://+", "://localhost").Replace("://*", "://localhost"), UriKind.Absolute, out var listen) ||
-            (listen.Scheme != Uri.UriSchemeHttp && listen.Scheme != Uri.UriSchemeHttps) ||
+            listen.Scheme != Uri.UriSchemeHttp ||
             !payPal.Listen.EndsWith('/'))
         {
-            throw new ConfigurationException($"[paypal].listen must be an http(s) URL ending in \"/\", such as \"http://127.0.0.1:8089/paypal/ipn/\", got \"{payPal.Listen}\".");
+            throw new ConfigurationException($"[paypal].listen must be an http:// URL ending in \"/\", such as \"http://127.0.0.1:8089/paypal/ipn/\", got \"{payPal.Listen}\".");
         }
     }
 

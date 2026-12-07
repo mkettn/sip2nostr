@@ -15,7 +15,7 @@ public sealed class PaymentGate(TimeProvider time, ILogger logger) : IHoldSkip
 
     private readonly object _lock = new();
     private readonly List<(string CallerNumber, TaskCompletionSource Skip)> _waiting = [];
-    private readonly List<(string PaidNumber, DateTimeOffset ReceivedAt)> _unclaimed = [];
+    private readonly List<(IReadOnlyList<string> PaidNumbers, DateTimeOffset ReceivedAt)> _unclaimed = [];
 
     public Task WhenSkippedAsync(Call call, CancellationToken ct)
     {
@@ -23,7 +23,7 @@ public sealed class PaymentGate(TimeProvider time, ILogger logger) : IHoldSkip
         lock (_lock)
         {
             DropExpired();
-            var paid = _unclaimed.FindIndex(payment => Matches(call.CallerNumber, payment.PaidNumber));
+            var paid = _unclaimed.FindIndex(payment => MatchesAny(call.CallerNumber, payment.PaidNumbers));
             if (paid >= 0)
             {
                 _unclaimed.RemoveAt(paid);
@@ -47,11 +47,13 @@ public sealed class PaymentGate(TimeProvider time, ILogger logger) : IHoldSkip
         return skip.Task;
     }
 
-    public void RecordPayment(string paidNumber)
+    // A note can hold several numbers; the payment skips one hold of the
+    // first caller any of them matches.
+    public void RecordPayment(IReadOnlyList<string> paidNumbers)
     {
         lock (_lock)
         {
-            var waiting = _waiting.FindIndex(waiting => Matches(waiting.CallerNumber, paidNumber));
+            var waiting = _waiting.FindIndex(waiting => MatchesAny(waiting.CallerNumber, paidNumbers));
             if (waiting >= 0)
             {
                 var (callerNumber, skip) = _waiting[waiting];
@@ -62,22 +64,30 @@ public sealed class PaymentGate(TimeProvider time, ILogger logger) : IHoldSkip
             }
 
             DropExpired();
-            _unclaimed.Add((paidNumber, time.GetUtcNow()));
+            _unclaimed.Add((paidNumbers, time.GetUtcNow()));
             logger.Information(
-                "Payment received for {PaidNumber}, who isn't on hold; it skips their next hold within {LifetimeMinutes} minutes.",
-                paidNumber,
+                "Payment received for {PaidNumbers}, who isn't on hold; it skips their next hold within {LifetimeMinutes} minutes.",
+                paidNumbers,
                 UnclaimedLifetime.TotalMinutes);
         }
     }
 
-    // The note is typed by the caller, so it may carry the national
-    // trunk prefix ("030...") where the caller ID is international
-    // ("4930..."): a match is the caller ID ending in the noted number.
+    // The note is typed by the caller and the caller ID comes from the
+    // trunk, so either may be national ("030...") while the other is
+    // international ("4930..."): they match when one ends in the other,
+    // trunk prefix dropped.
     public static bool Matches(string callerNumber, string paidNumber)
     {
-        var significant = paidNumber.StartsWith('0') ? paidNumber[1..] : paidNumber;
-        return significant.Length >= MinNumberDigits && callerNumber.EndsWith(significant, StringComparison.Ordinal);
+        var caller = WithoutTrunkPrefix(callerNumber);
+        var paid = WithoutTrunkPrefix(paidNumber);
+        var (shorter, longer) = caller.Length <= paid.Length ? (caller, paid) : (paid, caller);
+        return shorter.Length >= MinNumberDigits && longer.EndsWith(shorter, StringComparison.Ordinal);
     }
+
+    private static bool MatchesAny(string callerNumber, IReadOnlyList<string> paidNumbers) =>
+        paidNumbers.Any(paidNumber => Matches(callerNumber, paidNumber));
+
+    private static string WithoutTrunkPrefix(string number) => number.StartsWith('0') ? number[1..] : number;
 
     private void DropExpired()
     {

@@ -192,18 +192,43 @@ public class HoldStageTests
     }
 
     [Fact]
-    public async Task AFailingSkipHoldsForTheFullDelay()
+    public async Task TheSkipIsCancelledOnceTheDelayIsOverEvenIfTheCalleeIsBusy()
     {
+        await _line.AcquireAsync("other-call", CancellationToken.None);
         var skip = new FakeSkip();
         var call = new CallPipelineTests.FakeCall("493000");
 
         var holding = HoldAsync(new HoldConfig { DelaySeconds = 1 }, call, skip: skip);
-        await skip.Asked.WaitAsync(TimeSpan.FromSeconds(5));
-        skip.Fail();
-        await Task.Delay(200);
-        Assert.False(holding.IsCompleted);
+        await _waitingForLine.Reached.WaitAsync(TimeSpan.FromSeconds(5));
 
-        Assert.Equal(StageResult.Continue, await holding);
+        Assert.True(skip.Token.IsCancellationRequested);
+        call.RemoteHangUp();
+        Assert.Equal(StageResult.Done, await holding);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailingSkipHoldsForTheFullDelay(bool cancelledOnItsOwn)
+    {
+        var skip = new FakeSkip();
+        var call = new CallPipelineTests.FakeCall("493000");
+
+        var holding = HoldAsync(new HoldConfig { DelaySeconds = 120 }, call, skip: skip);
+        await skip.Asked.WaitAsync(TimeSpan.FromSeconds(5));
+        if (cancelledOnItsOwn)
+        {
+            skip.CancelOnItsOwn();
+        }
+        else
+        {
+            skip.Fail();
+        }
+
+        await Task.Delay(300);
+        Assert.False(holding.IsCompleted);
+        call.RemoteHangUp();
+        Assert.Equal(StageResult.Done, await holding);
     }
 
     private sealed class FakeSkip : IHoldSkip
@@ -218,6 +243,8 @@ public class HoldStageTests
         public void Skip() => _skip.SetResult();
 
         public void Fail() => _skip.SetException(new InvalidOperationException("payment check down"));
+
+        public void CancelOnItsOwn() => _skip.SetCanceled();
 
         public Task WhenSkippedAsync(Call call, CancellationToken ct)
         {

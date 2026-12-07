@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using Serilog;
@@ -10,7 +11,12 @@ namespace Sip2Nostr.Payment;
 public sealed class PayPalIpnListener : IAsyncDisposable
 {
     private const int MaxBodyBytes = 64 * 1024;
-    private static readonly TimeSpan SeenTransactionLifetime = TimeSpan.FromDays(1);
+    private const int MaxHandlers = 16;
+    private const int VerifyAttempts = 3;
+    private static readonly TimeSpan BodyTimeout = TimeSpan.FromSeconds(10);
+
+    // PayPal resends a notification for up to four days.
+    private static readonly TimeSpan SeenTransactionLifetime = TimeSpan.FromDays(5);
 
     private readonly PayPalConfig _config;
     private readonly PaymentGate _gate;
@@ -19,7 +25,11 @@ public sealed class PayPalIpnListener : IAsyncDisposable
     private readonly HttpListener _listener = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly Dictionary<string, DateTimeOffset> _seenTransactions = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _handlers = new(MaxHandlers, MaxHandlers);
+    private readonly ConcurrentDictionary<Task, byte> _inFlight = new();
     private Task _accepting = Task.CompletedTask;
+
+    public Task WhenIdle => Task.WhenAll(_inFlight.Keys);
 
     public PayPalIpnListener(PayPalConfig config, PaymentGate gate, HttpClient http, ILogger logger)
     {
@@ -68,7 +78,18 @@ public sealed class PayPalIpnListener : IAsyncDisposable
                 continue;
             }
 
-            _ = HandleSafeAsync(context);
+            // A full house answers 503 so PayPal resends later, instead of
+            // letting a flood of posts each start a postback.
+            if (!_handlers.Wait(0))
+            {
+                context.Response.StatusCode = (int)HttpStatusCode.ServiceUnavailable;
+                context.Response.Close();
+                continue;
+            }
+
+            var handling = HandleSafeAsync(context);
+            _inFlight.TryAdd(handling, 0);
+            _ = handling.ContinueWith(done => _inFlight.TryRemove(done, out _), TaskScheduler.Default);
         }
     }
 
@@ -84,6 +105,10 @@ public sealed class PayPalIpnListener : IAsyncDisposable
             {
                 _logger.Warning(exception, "Handling a PayPal payment notification failed.");
             }
+        }
+        finally
+        {
+            _handlers.Release();
         }
     }
 
@@ -101,17 +126,23 @@ public sealed class PayPalIpnListener : IAsyncDisposable
             return;
         }
 
+        var fields = PayPalIpn.ParseForm(Encoding.UTF8.GetString(body));
+
         // Anyone who finds the URL can post here; only PayPal's answer
         // to the unchanged message makes it a payment.
-        if (!await VerifyAsync(body))
+        var verified = await VerifyAsync(body);
+        if (verified is not true)
         {
-            _logger.Warning("Ignoring a payment notification PayPal didn't confirm.");
+            _logger.Warning(
+                verified is null
+                    ? "PayPal couldn't be asked to confirm payment notification {UnverifiedTransactionId}; check it in your PayPal account."
+                    : "Ignoring payment notification {UnverifiedTransactionId}: PayPal didn't confirm it.",
+                fields.GetValueOrDefault("txn_id"));
             return;
         }
 
-        var fields = PayPalIpn.ParseForm(Encoding.UTF8.GetString(body));
-        var paidNumber = PayPalIpn.PaidNumber(fields, _config, out var reason);
-        if (paidNumber is null)
+        var paidNumbers = PayPalIpn.PaidNumbers(fields, _config, out var reason);
+        if (paidNumbers is null)
         {
             _logger.Information("PayPal payment {TransactionId} doesn't skip a hold: {Reason}.", fields.GetValueOrDefault("txn_id"), reason);
             return;
@@ -124,15 +155,17 @@ public sealed class PayPalIpnListener : IAsyncDisposable
             return;
         }
 
-        _gate.RecordPayment(paidNumber);
+        _gate.RecordPayment(paidNumbers);
     }
 
-    private static async Task<byte[]?> ReadBodyAsync(HttpListenerRequest request)
+    private async Task<byte[]?> ReadBodyAsync(HttpListenerRequest request)
     {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+        timeout.CancelAfter(BodyTimeout);
         using var buffer = new MemoryStream();
         var chunk = new byte[8192];
         int read;
-        while ((read = await request.InputStream.ReadAsync(chunk)) > 0)
+        while ((read = await request.InputStream.ReadAsync(chunk).AsTask().WaitAsync(timeout.Token)) > 0)
         {
             if (buffer.Length + read > MaxBodyBytes)
             {
@@ -145,7 +178,31 @@ public sealed class PayPalIpnListener : IAsyncDisposable
         return buffer.ToArray();
     }
 
-    private async Task<bool> VerifyAsync(byte[] body)
+    // Null when PayPal couldn't be reached: the 200 already went out, so
+    // PayPal won't resend, and a dropped postback would lose a payment.
+    private async Task<bool?> VerifyAsync(byte[] body)
+    {
+        for (var attempt = 1; attempt <= VerifyAttempts; attempt++)
+        {
+            try
+            {
+                return await PostBackAsync(body);
+            }
+            catch (Exception exception) when (!_stop.IsCancellationRequested)
+            {
+                _logger.Warning(exception, "Asking PayPal to confirm a payment notification failed (attempt {Attempt} of {Attempts}).", attempt, VerifyAttempts);
+            }
+
+            if (attempt < VerifyAttempts)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5 * attempt), _stop.Token);
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<bool> PostBackAsync(byte[] body)
     {
         var validate = Encoding.ASCII.GetBytes("cmd=_notify-validate&");
         var content = new ByteArrayContent([.. validate, .. body]);
@@ -156,8 +213,9 @@ public sealed class PayPalIpnListener : IAsyncDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         using var response = await _http.SendAsync(request, timeout.Token);
+        response.EnsureSuccessStatusCode();
         var answer = await response.Content.ReadAsStringAsync(timeout.Token);
-        return response.IsSuccessStatusCode && answer.Trim() == "VERIFIED";
+        return answer.Trim() == "VERIFIED";
     }
 
     private bool FirstTimeSeen(string transactionId)
@@ -183,6 +241,7 @@ public sealed class PayPalIpnListener : IAsyncDisposable
         }
 
         await _accepting;
+        await WhenIdle;
         _listener.Close();
     }
 }

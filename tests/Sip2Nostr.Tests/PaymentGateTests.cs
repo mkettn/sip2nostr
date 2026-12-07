@@ -22,6 +22,8 @@ public class PaymentGateTests
     [InlineData("4930123456", "30123456", true)]
     [InlineData("4930123456", "3456", false)]
     [InlineData("4930123456", "030123457", false)]
+    [InlineData("030123456", "4930123456", true)]
+    [InlineData("", "4930123456", false)]
     public void ANotedNumberMatchesTheCallerIdItEndsWith(string callerNumber, string paidNumber, bool matches) =>
         Assert.Equal(matches, PaymentGate.Matches(callerNumber, paidNumber));
 
@@ -32,26 +34,25 @@ public class PaymentGateTests
         var skipped = _gate.WhenSkippedAsync(call.Call, CancellationToken.None);
         Assert.False(skipped.IsCompleted);
 
-        _gate.RecordPayment("030123456");
+        _gate.RecordPayment(["030123456"]);
 
         await skipped.WaitAsync(TimeSpan.FromSeconds(1));
     }
 
     [Fact]
-    public async Task APaymentForSomeoneElseLeavesTheHoldAlone()
+    public void APaymentForSomeoneElseLeavesTheHoldAlone()
     {
         var skipped = _gate.WhenSkippedAsync(new CallPipelineTests.FakeCall("4930123456").Call, CancellationToken.None);
 
-        _gate.RecordPayment("4940999999");
+        _gate.RecordPayment(["4940999999"]);
 
-        await Task.Delay(50);
         Assert.False(skipped.IsCompleted);
     }
 
     [Fact]
     public void APaymentBeforeTheHoldSkipsTheNextOneOnly()
     {
-        _gate.RecordPayment("4930123456");
+        _gate.RecordPayment(["4930123456"]);
 
         Assert.True(_gate.WhenSkippedAsync(new CallPipelineTests.FakeCall("4930123456").Call, CancellationToken.None).IsCompletedSuccessfully);
         Assert.False(_gate.WhenSkippedAsync(new CallPipelineTests.FakeCall("4930123456").Call, CancellationToken.None).IsCompleted);
@@ -60,7 +61,7 @@ public class PaymentGateTests
     [Fact]
     public void AnUnclaimedPaymentExpires()
     {
-        _gate.RecordPayment("4930123456");
+        _gate.RecordPayment(["4930123456"]);
         _time.Now += PaymentGate.UnclaimedLifetime + TimeSpan.FromSeconds(1);
 
         Assert.False(_gate.WhenSkippedAsync(new CallPipelineTests.FakeCall("4930123456").Call, CancellationToken.None).IsCompleted);
@@ -74,7 +75,7 @@ public class PaymentGateTests
         hold.Cancel();
         Assert.True(skipped.IsCanceled);
 
-        _gate.RecordPayment("4930123456");
+        _gate.RecordPayment(["4930123456"]);
 
         Assert.True(_gate.WhenSkippedAsync(new CallPipelineTests.FakeCall("4930123456").Call, CancellationToken.None).IsCompletedSuccessfully);
     }
@@ -83,17 +84,27 @@ public class PaymentGateTests
     [InlineData("Please put me through: +49 30 123456", "4930123456")]
     [InlineData("030/123456 thanks", "030123456")]
     [InlineData("0049 (30) 123-456", "4930123456")]
-    [InlineData("for 2 minutes", null)]
-    [InlineData("", null)]
-    public void TheNumberIsTakenFromTheNote(string note, string? number) =>
-        Assert.Equal(number, PayPalIpn.NumberInNote(note));
+    [InlineData("+49 (0)30 123456", "4930123456")]
+    [InlineData("ref 20261207, call me: 030 123456", "20261207,030123456")]
+    [InlineData("for 2 minutes", "")]
+    [InlineData("", "")]
+    public void TheNumbersAreTakenFromTheNote(string note, string numbers) =>
+        Assert.Equal(numbers, string.Join(',', PayPalIpn.NumbersInNote(note)));
 
     [Fact]
     public void ACompletedPaymentWithANumberCounts()
     {
         var fields = PayPalIpn.ParseForm(Ipn());
 
-        Assert.Equal("4930123456", PayPalIpn.PaidNumber(fields, PayPal, out _));
+        Assert.Equal(["4930123456"], PayPalIpn.PaidNumbers(fields, PayPal, out _)!);
+    }
+
+    [Fact]
+    public void TheNumberIsAlsoReadFromTheTransactionSubject()
+    {
+        var fields = PayPalIpn.ParseForm(Ipn(("memo", ""), ("transaction_subject", "030+123456")));
+
+        Assert.Equal(["030123456"], PayPalIpn.PaidNumbers(fields, PayPal, out _)!);
     }
 
     [Theory]
@@ -107,13 +118,13 @@ public class PaymentGateTests
     {
         var fields = PayPalIpn.ParseForm(Ipn((key, value)));
 
-        Assert.Null(PayPalIpn.PaidNumber(fields, PayPal, out var why));
+        Assert.Null(PayPalIpn.PaidNumbers(fields, PayPal, out var why));
         Assert.Contains(reason, why);
     }
 
     [Fact]
     public void TheReceiverEmailIsComparedIgnoringCase() =>
-        Assert.NotNull(PayPalIpn.PaidNumber(PayPalIpn.ParseForm(Ipn(("receiver_email", "Me%40Example.com"))), PayPal, out _));
+        Assert.NotNull(PayPalIpn.PaidNumbers(PayPalIpn.ParseForm(Ipn(("receiver_email", "Me%40Example.com"))), PayPal, out _));
 
     [Fact]
     public async Task TheListenerRecordsAPaymentPayPalConfirmsOnce()
@@ -132,9 +143,11 @@ public class PaymentGateTests
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             }
 
-            await skipped.WaitAsync(TimeSpan.FromSeconds(5));
             await verifier.Calls(2).WaitAsync(TimeSpan.FromSeconds(5));
+            await listener.WhenIdle.WaitAsync(TimeSpan.FromSeconds(5));
         }
+
+        await skipped.WaitAsync(TimeSpan.FromSeconds(1));
 
         Assert.StartsWith("cmd=_notify-validate&", verifier.LastBody);
         Assert.EndsWith(Ipn(), verifier.LastBody);
@@ -152,7 +165,7 @@ public class PaymentGateTests
             using var client = new HttpClient();
             await client.PostAsync(url, new StringContent(Ipn(), Encoding.ASCII, "application/x-www-form-urlencoded"));
             await verifier.Calls(1).WaitAsync(TimeSpan.FromSeconds(5));
-            await Task.Delay(100);
+            await listener.WhenIdle.WaitAsync(TimeSpan.FromSeconds(5));
         }
 
         Assert.False(skipped.IsCompleted);

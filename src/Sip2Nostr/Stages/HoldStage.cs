@@ -109,8 +109,13 @@ public sealed class HoldStage(
                 finished = Task.Delay(delay, stop.Token);
             }
 
-            var skipped = WhenSkippedAsync(call, stop.Token);
+            // Cancelled as soon as the delay is over, not with the hold: a
+            // payment for a caller now only waiting for the line must stay
+            // unclaimed for their next call.
+            using var stopSkip = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            var skipped = WhenSkippedAsync(call, stopSkip.Token);
             await Task.WhenAny(finished, call.WhenRemoteHungUp, skipped, Task.Delay(Timeout.Infinite, stop.Token));
+            stopSkip.Cancel();
             if (call.WhenRemoteHungUp.IsCompleted || stop.IsCancellationRequested)
             {
                 return;
@@ -166,7 +171,7 @@ public sealed class HoldStage(
                 await holdSkip.WhenSkippedAsync(call, ct);
                 return;
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (!ct.IsCancellationRequested)
             {
                 logger.Warning(exception, "Checking whether call {CallId} may skip its hold failed; holding for the full delay.", call.CallId);
             }
