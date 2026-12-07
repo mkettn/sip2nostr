@@ -217,8 +217,12 @@ public sealed class PayPalIpnListener : IAsyncDisposable
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         using var response = await _http.SendAsync(request, timeout.Token);
         response.EnsureSuccessStatusCode();
-        var answer = await response.Content.ReadAsStringAsync(timeout.Token);
-        return answer.Trim() == "VERIFIED";
+        return (await response.Content.ReadAsStringAsync(timeout.Token)).Trim() switch
+        {
+            "VERIFIED" => true,
+            "INVALID" => false,
+            var other => throw new HttpRequestException($"PayPal answered neither VERIFIED nor INVALID: \"{(other.Length > 80 ? other[..80] : other)}\""),
+        };
     }
 
     private bool FirstTimeSeen(string transactionId)

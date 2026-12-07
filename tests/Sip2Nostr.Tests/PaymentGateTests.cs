@@ -174,6 +174,7 @@ public class PaymentGateTests
     [Theory]
     [InlineData("INVALID", HttpStatusCode.OK)]
     [InlineData(null, HttpStatusCode.InternalServerError)]
+    [InlineData("<html>maintenance</html>", HttpStatusCode.InternalServerError)]
     public async Task TheListenerAnswersOnlyOncePayPalHasAnswered(string? answer, HttpStatusCode expected)
     {
         var verifier = new FakePayPal(answer);
