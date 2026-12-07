@@ -41,6 +41,15 @@ The stage classifies callers with its own `CallerListGate` that never
 rejects and logs nothing: `SipCallSource`'s gate has already rejected
 blacklisted callers and logged every call's verdict.
 
+## Skipping the hold
+
+`HoldStage` can take an `IHoldSkip` (`Stages/IHoldSkip.cs`) that ends a
+call's hold early: once it says so, the delay is over and `NosCallStage`
+rings you straight away, still waiting for you if you're on another call
+(below). A caller who hangs up, or a hold that ends on its own first,
+cancels the check. If the check fails, the warning is logged and the hold
+lasts its full delay.
+
 ## When you're on another call
 
 With `[sip].max_concurrent_calls` above 1, a caller can come in while you're

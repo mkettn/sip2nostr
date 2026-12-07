@@ -151,7 +151,7 @@ public class CallPipelineTests
         var logger = new LoggerConfiguration().CreateLogger();
         await using var sender = new VoicemailSender(config.Nostr, config.Voicemail, new FileDeliveryBackend(), logger);
 
-        var pipeline = CallPipeline.Build(config, sender, deliveryRequiresPcm: false, logger);
+        var pipeline = CallPipeline.Build(config, sender, deliveryRequiresPcm: false, holdSkip: null, logger);
 
         Assert.Equal(expected, pipeline.Stages.Select(stage => stage.GetType()));
     }

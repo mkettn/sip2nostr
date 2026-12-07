@@ -13,7 +13,12 @@ public sealed class CallPipeline(IReadOnlyList<ICallStage> stages, ILogger logge
 
     public IReadOnlyList<ICallStage> Stages => stages;
 
-    public static CallPipeline Build(AppConfig config, VoicemailSender voicemailSender, bool deliveryRequiresPcm, ILogger logger)
+    public static CallPipeline Build(
+        AppConfig config,
+        VoicemailSender voicemailSender,
+        bool deliveryRequiresPcm,
+        IHoldSkip? holdSkip,
+        ILogger logger)
     {
         if (!config.Nostr.Enabled)
         {
@@ -29,7 +34,7 @@ public sealed class CallPipeline(IReadOnlyList<ICallStage> stages, ILogger logge
             var holdGate = new CallerListGate(
                 [new ConfigCallerListProvider(config.CallerList, denyUnlisted: false, Serilog.Core.Logger.None)],
                 Serilog.Core.Logger.None);
-            stages.Add(new HoldStage(config.Hold, holdGate, calleeLine, voicemailSender.Enqueue, config.ConfigDirectory, logger.ForContext<HoldStage>()));
+            stages.Add(new HoldStage(config.Hold, holdGate, calleeLine, holdSkip, voicemailSender.Enqueue, config.ConfigDirectory, logger.ForContext<HoldStage>()));
         }
 
         stages.Add(new NosCallStage(

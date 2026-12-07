@@ -13,6 +13,7 @@ public sealed class HoldStage(
     HoldConfig holdConfig,
     CallerListGate callerListGate,
     CalleeLine calleeLine,
+    IHoldSkip? holdSkip,
     Action<SendJob> enqueueNotice,
     string configDirectory,
     ILogger logger) : ICallStage
@@ -108,10 +109,16 @@ public sealed class HoldStage(
                 finished = Task.Delay(delay, stop.Token);
             }
 
-            await Task.WhenAny(finished, call.WhenRemoteHungUp, Task.Delay(Timeout.Infinite, stop.Token));
+            var skipped = WhenSkippedAsync(call, stop.Token);
+            await Task.WhenAny(finished, call.WhenRemoteHungUp, skipped, Task.Delay(Timeout.Infinite, stop.Token));
             if (call.WhenRemoteHungUp.IsCompleted || stop.IsCancellationRequested)
             {
                 return;
+            }
+
+            if (!finished.IsCompleted)
+            {
+                logger.Information("Hold of call {CallId} skipped; ringing over Nostr early.", call.CallId);
             }
 
             line = calleeLine.AcquireAsync(call.CallId, stop.Token);
@@ -148,6 +155,24 @@ public sealed class HoldStage(
             await source.CloseAudio();
             stream?.Dispose();
         }
+    }
+
+    private async Task WhenSkippedAsync(Call call, CancellationToken ct)
+    {
+        if (holdSkip is not null)
+        {
+            try
+            {
+                await holdSkip.WhenSkippedAsync(call, ct);
+                return;
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                logger.Warning(exception, "Checking whether call {CallId} may skip its hold failed; holding for the full delay.", call.CallId);
+            }
+        }
+
+        await Task.Delay(Timeout.Infinite, ct);
     }
 
     private static void LoopSound(AudioExtrasSource source, string soundPath) =>
