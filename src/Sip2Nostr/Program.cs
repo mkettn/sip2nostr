@@ -3,6 +3,7 @@ using Nostr.Sdk;
 using Serilog;
 using Serilog.Events;
 using Sip2Nostr.Config;
+using Sip2Nostr.Payment;
 using Sip2Nostr.Pipeline;
 using Sip2Nostr.Signaling;
 using Sip2Nostr.Sip;
@@ -218,7 +219,14 @@ try
     var voicemailDeliveryBackend = CreateVoicemailDeliveryBackend(config, Log.Logger);
     await using var voicemailSender = new VoicemailSender(config.Nostr, config.Voicemail, voicemailDeliveryBackend, Log.Logger.ForContext<VoicemailSender>());
 
-    var pipeline = CallPipeline.Build(config, voicemailSender, voicemailDeliveryBackend.RequiresPcm, holdSkip: null, Log.Logger);
+    var paymentGate = config.PayPalActive ? new PaymentGate(TimeProvider.System, Log.Logger.ForContext<PaymentGate>()) : null;
+    using var payPalHttp = new HttpClient();
+    await using var payPalListener = paymentGate is null
+        ? null
+        : new PayPalIpnListener(config.PayPal, paymentGate, payPalHttp, Log.Logger.ForContext<PayPalIpnListener>());
+    payPalListener?.Start();
+
+    var pipeline = CallPipeline.Build(config, voicemailSender, voicemailDeliveryBackend.RequiresPcm, paymentGate, Log.Logger);
 
     if (config.Nostr.Enabled)
     {

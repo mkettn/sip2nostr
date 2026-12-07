@@ -48,7 +48,8 @@ call's hold early: once it says so, the delay is over and `NosCallStage`
 rings you straight away, still waiting for you if you're on another call
 (below). A caller who hangs up, or a hold that ends on its own first,
 cancels the check. If the check fails, the warning is logged and the hold
-lasts its full delay.
+lasts its full delay. With `[paypal].enabled`, a caller skips the hold by
+paying for it (`docs/payment.md`).
 
 ## When you're on another call
 

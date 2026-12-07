@@ -1314,6 +1314,64 @@ public class ConfigLoaderTests
         Assert.Equal(string.Empty, LoadHoldWithSound(121, "delay_seconds = 30"));
     }
 
+    private const string ValidPayPal = "enabled = true\nreceiver_email = \"me@example.com\"\nmin_amount = 1.50\n";
+
+    private static string LoadPayPal(string payPalBody, bool holdEnabled = true)
+    {
+        var path = WriteTempConfig($"{NostrEnabledToml}\n\n[hold]\nenabled = {(holdEnabled ? "true" : "false")}\ndelay_seconds = 10\n\n[paypal]\n{payPalBody}\n");
+        try
+        {
+            var config = ConfigLoader.Load(path);
+            Assert.Equal(1.5, config.PayPal.MinAmount);
+            return string.Empty;
+        }
+        catch (ConfigurationException exception)
+        {
+            return exception.Message;
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Load_PayPalWithReceiverAndAmount_Succeeds() =>
+        Assert.Equal(string.Empty, LoadPayPal(ValidPayPal));
+
+    [Fact]
+    public void Load_PayPalIsNotValidatedWhileTheHoldIsOff() =>
+        Assert.Equal(string.Empty, LoadPayPal(ValidPayPal + "currency = \"euro\"", holdEnabled: false));
+
+    [Theory]
+    [InlineData("enabled = true\nmin_amount = 1.5", "receiver_email")]
+    [InlineData("enabled = true\nreceiver_email = \"me\"\nmin_amount = 1.5", "receiver_email")]
+    [InlineData("enabled = true\nreceiver_email = \"me@example.com\"", "min_amount")]
+    [InlineData("enabled = true\nreceiver_email = \"me@example.com\"\nmin_amount = 0.0", "min_amount")]
+    [InlineData("enabled = true\nreceiver_email = \"me@example.com\"\nmin_amount = 1.5\ncurrency = \"eur\"", "currency")]
+    [InlineData("enabled = true\nreceiver_email = \"me@example.com\"\nmin_amount = 1.5\nlisten = \"http://127.0.0.1:8089/ipn\"", "listen")]
+    [InlineData("enabled = true\nreceiver_email = \"me@example.com\"\nmin_amount = 1.5\nlisten = \"ftp://127.0.0.1/ipn/\"", "listen")]
+    public void Load_InvalidPayPal_Throws(string body, string key) =>
+        Assert.Contains($"[paypal].{key}", LoadPayPal(body));
+
+    [Fact]
+    public void Load_PayPalWholeAmount_Succeeds()
+    {
+        var path = WriteTempConfig($"{NostrEnabledToml}\n\n[hold]\nenabled = true\ndelay_seconds = 10\n\n[paypal]\nenabled = true\nreceiver_email = \"me@example.com\"\nmin_amount = 2\n");
+        try
+        {
+            Assert.Equal(2, ConfigLoader.Load(path).PayPal.MinAmount);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Load_PayPalListenOnEveryAddress_Succeeds() =>
+        Assert.Equal(string.Empty, LoadPayPal(ValidPayPal + "listen = \"http://+:8089/ipn/\""));
+
     private static string WriteTempConfig(string toml)
     {
         var path = Path.Combine(Path.GetTempPath(), $"sip2nostr-test-{Guid.NewGuid():N}.toml");

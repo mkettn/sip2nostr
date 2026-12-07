@@ -53,8 +53,14 @@ public sealed class AppConfig
     [property: TomlPropertyName("hold")]
     public HoldConfig Hold { get; init; } = new();
 
+    [property: TomlPropertyName("paypal")]
+    public PayPalConfig PayPal { get; init; } = new();
+
     [property: TomlIgnore]
     public bool HoldActive => Nostr.Enabled && Hold.Enabled;
+
+    [property: TomlIgnore]
+    public bool PayPalActive => HoldActive && PayPal.Enabled;
 }
 
 public sealed class SipConfig
@@ -210,6 +216,30 @@ public sealed class HoldConfig
     // exactly this long, looping `sound` (or silence without one).
     [property: TomlPropertyName("delay_seconds")]
     public int? DelaySeconds { get; init; }
+}
+
+// A PayPal payment ends the payer's hold early - see docs/payment.md.
+public sealed class PayPalConfig
+{
+    [property: TomlPropertyName("enabled")]
+    public bool Enabled { get; init; } = false;
+
+    // An HttpListener prefix; PayPal reaches it through your HTTPS
+    // reverse proxy.
+    [property: TomlPropertyName("listen")]
+    public string Listen { get; init; } = "http://127.0.0.1:8089/paypal/ipn/";
+
+    [property: TomlPropertyName("receiver_email")]
+    public string? ReceiverEmail { get; init; }
+
+    [property: TomlPropertyName("currency")]
+    public string Currency { get; init; } = "EUR";
+
+    [property: TomlPropertyName("min_amount")]
+    public double? MinAmount { get; init; }
+
+    [property: TomlPropertyName("sandbox")]
+    public bool Sandbox { get; init; } = false;
 }
 
 // Answering-machine fallback for when [nostr] is enabled but the callee

@@ -61,7 +61,8 @@ from config runs each incoming call through its stages in order.
 `CallPipeline.Build` picks the stages from config, once, at startup:
 
 - `[nostr].enabled = true` → `HoldStage` first if `[hold].enabled` (see
-  `docs/hold.md`), then `NosCallStage`, then (if `[voicemail].enabled`)
+  `docs/hold.md`; with `[paypal].enabled`, `Payment/PaymentGate.cs` can
+  end its hold early, see `docs/payment.md`), then `NosCallStage`, then (if `[voicemail].enabled`)
   `VoicemailStage`. `NosCallStage` only applies a ring timeout when
   voicemail is enabled - otherwise it rings until the caller hangs up - so
   it takes that as a plain `int?` rather than a `VoicemailConfig`

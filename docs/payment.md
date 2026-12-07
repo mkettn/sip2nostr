@@ -1,0 +1,72 @@
+# Paying to Skip the Hold
+
+A caller on hold (`docs/hold.md`) can send money with PayPal to be put
+through straight away. sip2nostr learns about the payment from PayPal's
+Instant Payment Notification (IPN), and if the note on the payment holds
+the caller's phone number, their hold ends and `NosCallStage` rings you.
+Opt-in: `[paypal].enabled` defaults to `false`, and it only applies while
+the hold does (`[hold].enabled` and `[nostr].enabled`).
+
+sip2nostr plays nothing extra for this: tell callers how to pay in your
+`[hold].sound`, e.g. "To be put through now, send 2 euros with PayPal to
+me@example.com and write your phone number in the note." A hold whose
+length is the sound's own (`delay_seconds` unset) ends when the
+instructions do, so give `delay_seconds` enough time to pay as well.
+
+## Setting it up
+
+1. Use a PayPal account that can receive IPN messages (a business
+   account), and turn IPN on in its settings with your notification URL,
+   e.g. `https://example.com/paypal/ipn/`.
+2. Forward that URL to `[paypal].listen` with your HTTPS reverse proxy.
+   sip2nostr listens on plain HTTP (`http://127.0.0.1:8089/paypal/ipn/`
+   by default); PayPal only posts to HTTPS.
+3. Set `[paypal].receiver_email` to the account's email address and
+   `[paypal].min_amount` to the smallest payment that skips the hold, in
+   `[paypal].currency` (default `"EUR"`). `[paypal].sandbox = true` checks
+   notifications with PayPal's sandbox instead, for testing with sandbox
+   accounts.
+
+A `listen` address that can't be listened on is a startup error.
+
+## Which payments count
+
+`Payment/PayPalIpnListener.cs` answers every notification with `200` and
+then posts it back to PayPal unchanged (`cmd=_notify-validate`); only a
+message PayPal answers `VERIFIED` is looked at. Anyone who finds the URL
+can post to it, so this check is what keeps a made-up notification from
+skipping a hold. `Payment/PayPalIpn.cs` then requires all of:
+
+- `payment_status` is `Completed` - a pending payment counts once PayPal
+  sends its completion;
+- `receiver_email` is `[paypal].receiver_email`, ignoring case;
+- `mc_currency` is `[paypal].currency` and `mc_gross` is at least
+  `[paypal].min_amount`;
+- the note (`memo`) holds a phone number of at least 6 digits.
+
+A payment is used once: PayPal resends a notification until it sees the
+`200`, so a repeated `txn_id` is ignored for a day.
+
+## Matching the caller
+
+The number in the note is normalized like a caller ID (`docs/caller-allowlist.md`)
+and matches every caller ID that ends in it, after dropping one leading
+`0`: `030 123456` matches the caller ID `4930123456`, so callers can write
+their number the way they know it. Callers with no caller ID can't skip
+the hold.
+
+`Payment/PaymentGate.cs` is `HoldStage`'s `IHoldSkip`. A payment for a
+caller on hold ends their hold; otherwise it is kept for an hour and skips
+that caller's next hold, so a caller who paid after being put through, or
+whose call dropped, isn't charged twice. Kept payments live in memory and
+are lost on restart. A skipped hold still waits for you if you're on
+another call (`docs/hold.md`).
+
+## Not covered
+
+- No refunds: a payment that arrives after the hold ended on its own is
+  kept for the next call, not returned, and a refund or reversal never
+  takes back a skip.
+- The DM to `target_npub` doesn't say the caller paid; PayPal tells you.
+- IPN is PayPal's older notification service. This hasn't been tried
+  against a live PayPal account yet.

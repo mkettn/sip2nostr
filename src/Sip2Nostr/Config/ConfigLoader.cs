@@ -226,6 +226,36 @@ public static class ConfigLoader
         {
             ValidateHold(config);
         }
+
+        if (config.PayPalActive)
+        {
+            ValidatePayPal(config.PayPal);
+        }
+    }
+
+    private static void ValidatePayPal(PayPalConfig payPal)
+    {
+        if (string.IsNullOrWhiteSpace(payPal.ReceiverEmail) || !payPal.ReceiverEmail.Contains('@'))
+        {
+            throw new ConfigurationException("[paypal].receiver_email must be the email address of the PayPal account that receives the payments.");
+        }
+
+        if (payPal.Currency.Length != 3 || !payPal.Currency.All(char.IsAsciiLetterUpper))
+        {
+            throw new ConfigurationException($"[paypal].currency must be a three-letter currency code such as \"EUR\", got \"{payPal.Currency}\".");
+        }
+
+        if (payPal.MinAmount is not double amount || amount <= 0)
+        {
+            throw new ConfigurationException("[paypal].min_amount must be set to the smallest payment that skips the hold, above 0.");
+        }
+
+        if (!Uri.TryCreate(payPal.Listen.Replace("://+", "://localhost").Replace("://*", "://localhost"), UriKind.Absolute, out var listen) ||
+            (listen.Scheme != Uri.UriSchemeHttp && listen.Scheme != Uri.UriSchemeHttps) ||
+            !payPal.Listen.EndsWith('/'))
+        {
+            throw new ConfigurationException($"[paypal].listen must be an http(s) URL ending in \"/\", such as \"http://127.0.0.1:8089/paypal/ipn/\", got \"{payPal.Listen}\".");
+        }
     }
 
     private static void ValidateHold(AppConfig config)
