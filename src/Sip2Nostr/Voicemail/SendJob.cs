@@ -15,7 +15,7 @@ public sealed record HoldNoticeJob(string CallerNumber, string CallId, int Delay
 
 // Not about one call: a payment may skip a hold, be kept for a later
 // call, or count for none.
-public sealed record PaymentNoticeJob(string TransactionId, string Json) : SendJob(TransactionId, string.Empty)
+public sealed record PaymentNoticeJob(string NotificationId, string Json) : SendJob(NotificationId, string.Empty)
 {
-    public override string Subject => $"PayPal transaction {TransactionId}";
+    public override string Subject => $"PayPal notification {NotificationId}";
 }

@@ -140,6 +140,11 @@ public sealed class PayPalIpnListener : IAsyncDisposable
         var receivedAt = DateTimeOffset.UtcNow;
         using var response = context.Response;
         response.StatusCode = (int)HttpStatusCode.InternalServerError;
+
+        // A request sent at once on a kept-alive connection to HttpListener
+        // is occasionally dropped unanswered on Linux; a reverse proxy
+        // reusing its upstream connection would turn that into a 502.
+        response.KeepAlive = false;
         var body = context.Request.HttpMethod == "POST" ? await ReadBodyAsync(context.Request) : null;
         if (body is null)
         {
@@ -148,6 +153,7 @@ public sealed class PayPalIpnListener : IAsyncDisposable
         }
 
         var fields = PayPalIpn.ParseForm(Encoding.UTF8.GetString(body));
+        var notificationId = PayPalIpn.NotificationId(fields);
 
         // Anyone who finds the URL can post here; only PayPal's answer
         // to the unchanged message makes it a payment.
@@ -160,15 +166,15 @@ public sealed class PayPalIpnListener : IAsyncDisposable
         {
             _logger.Warning(
                 exception,
-                "PayPal couldn't be asked to confirm payment notification {UnverifiedTransactionId}; it will resend it.",
-                fields.GetValueOrDefault("txn_id"));
+                "PayPal couldn't be asked to confirm payment notification {UnverifiedNotificationId}; it will resend it.",
+                notificationId);
             return;
         }
 
         response.StatusCode = (int)HttpStatusCode.OK;
         if (!verified)
         {
-            _logger.Warning("Ignoring payment notification {UnverifiedTransactionId}: PayPal didn't confirm it.", fields.GetValueOrDefault("txn_id"));
+            _logger.Warning("Ignoring payment notification {UnverifiedNotificationId}: PayPal didn't confirm it.", notificationId);
             return;
         }
 
@@ -177,7 +183,7 @@ public sealed class PayPalIpnListener : IAsyncDisposable
         // yours to hear about.
         if (!PayPalIpn.IsForReceiver(fields, _config))
         {
-            _logger.Information("Ignoring PayPal notification {TransactionId}: it is for another account.", fields.GetValueOrDefault("txn_id"));
+            _logger.Information("Ignoring PayPal notification {NotificationId}: it is for another account.", notificationId);
             return;
         }
 
@@ -198,7 +204,7 @@ public sealed class PayPalIpnListener : IAsyncDisposable
         SkippedHold? skipped = null;
         if (paidNumbers is null)
         {
-            _logger.Information("PayPal payment {TransactionId} doesn't skip a hold: {Reason}.", transactionId, reason);
+            _logger.Information("PayPal notification {NotificationId} doesn't skip a hold: {Reason}.", notificationId, reason);
         }
         else
         {
@@ -206,7 +212,7 @@ public sealed class PayPalIpnListener : IAsyncDisposable
         }
 
         var notice = PayPalIpn.Notice(fields, receivedAt, paidNumbers, reason, skipped);
-        _enqueueNotice(new PaymentNoticeJob(transactionId, notice.ToJson()));
+        _enqueueNotice(new PaymentNoticeJob(notificationId, notice.ToJson()));
     }
 
     private async Task<byte[]?> ReadBodyAsync(HttpListenerRequest request)

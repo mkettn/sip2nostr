@@ -139,7 +139,7 @@ public class PaymentGateTests
 
         await using (var listener = StartListener(verifier, out var url))
         {
-            using var client = NotifyingClient();
+            using var client = new HttpClient();
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 var response = await client.PostAsync(url, new StringContent(Ipn(), Encoding.ASCII, "application/x-www-form-urlencoded"));
@@ -157,7 +157,7 @@ public class PaymentGateTests
         Assert.False(second.IsCompleted);
 
         var notice = Assert.IsType<PaymentNoticeJob>(Assert.Single(_notices));
-        Assert.Equal("61E67681CH3238416", notice.TransactionId);
+        Assert.Equal("61E67681CH3238416", notice.NotificationId);
         using var json = JsonDocument.Parse(notice.Json);
         Assert.Equal(call.Call.CallId, json.RootElement.GetProperty("call_id").GetString());
         Assert.Equal(PaymentOutcome.HoldSkipped, json.RootElement.GetProperty("outcome").GetString());
@@ -172,7 +172,7 @@ public class PaymentGateTests
 
         await using (var listener = StartListener(verifier, out var url))
         {
-            using var client = NotifyingClient();
+            using var client = new HttpClient();
             await client.PostAsync(url, new StringContent(Ipn(), Encoding.ASCII, "application/x-www-form-urlencoded"));
             await verifier.Calls(1).WaitAsync(TimeSpan.FromSeconds(5));
             await listener.WhenIdle.WaitAsync(TimeSpan.FromSeconds(5));
@@ -189,7 +189,7 @@ public class PaymentGateTests
 
         await using (var listener = StartListener(verifier, out var url))
         {
-            using var client = NotifyingClient();
+            using var client = new HttpClient();
             foreach (var status in new[] { "Pending", "Pending", "Completed" })
             {
                 await client.PostAsync(url, new StringContent(Ipn(("payment_status", status)), Encoding.ASCII, "application/x-www-form-urlencoded"));
@@ -210,7 +210,7 @@ public class PaymentGateTests
 
         await using (var listener = StartListener(verifier, out var url))
         {
-            using var client = NotifyingClient();
+            using var client = new HttpClient();
             foreach (var trackId in new[] { "track-1", "track-2", "track-1" })
             {
                 var body = Ipn(("txn_id", ""), ("txn_type", "subscr_signup"), ("payment_status", ""), ("ipn_track_id", trackId));
@@ -221,6 +221,7 @@ public class PaymentGateTests
         }
 
         Assert.Equal(2, _notices.Count);
+        Assert.Equal("ipn_track_id track-1", ((PaymentNoticeJob)_notices[0]).NotificationId);
         using var json = JsonDocument.Parse(((PaymentNoticeJob)_notices[0]).Json);
         Assert.False(json.RootElement.TryGetProperty("transaction_id", out _));
         Assert.False(json.RootElement.TryGetProperty("status", out _));
@@ -234,7 +235,7 @@ public class PaymentGateTests
 
         await using (var listener = StartListener(verifier, out var url))
         {
-            using var client = NotifyingClient();
+            using var client = new HttpClient();
             await client.PostAsync(url, new StringContent(Ipn(("receiver_email", "someone%40example.org")), Encoding.ASCII, "application/x-www-form-urlencoded"));
             await listener.WhenIdle.WaitAsync(TimeSpan.FromSeconds(5));
         }
@@ -302,20 +303,10 @@ public class PaymentGateTests
         var verifier = new FakePayPal(answer);
 
         await using var listener = StartListener(verifier, out var url);
-        using var client = NotifyingClient();
+        using var client = new HttpClient();
         var response = await client.PostAsync(url, new StringContent(Ipn(), Encoding.ASCII, "application/x-www-form-urlencoded"));
 
         Assert.Equal(expected, response.StatusCode);
-    }
-
-    // One connection per notification, as PayPal sends them: reusing a
-    // kept-alive connection to HttpListener intermittently fails with
-    // "the response ended prematurely" on Linux.
-    private static HttpClient NotifyingClient()
-    {
-        var client = new HttpClient();
-        client.DefaultRequestHeaders.ConnectionClose = true;
-        return client;
     }
 
     private PayPalIpnListener StartListener(FakePayPal verifier, out string url)

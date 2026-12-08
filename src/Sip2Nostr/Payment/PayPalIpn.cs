@@ -65,6 +65,13 @@ public static partial class PayPalIpn
         return numbers;
     }
 
+    // For logs: the txn_id, or the ipn_track_id of a notification that
+    // has none, such as a subscription sign-up.
+    public static string NotificationId(IReadOnlyDictionary<string, string> fields) =>
+        Field(fields, "txn_id") is { Length: > 0 } transactionId ? transactionId
+        : Field(fields, "ipn_track_id") is { Length: > 0 } trackId ? $"ipn_track_id {trackId}"
+        : "without an id";
+
     public static bool IsForReceiver(IReadOnlyDictionary<string, string> fields, PayPalConfig config) =>
         string.Equals(Field(fields, "receiver_email"), config.ReceiverEmail, StringComparison.OrdinalIgnoreCase);
 

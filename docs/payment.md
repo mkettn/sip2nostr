@@ -55,8 +55,9 @@ later. At most 16 notifications are handled at once; more get `503`.
 A payment is used once: PayPal resends a notification for up to four
 days until it sees the `200`, so a notification with the same `txn_id`
 and `payment_status` as an earlier one (or, without a `txn_id`, the same
-`ipn_track_id`) is ignored for five days. That record is kept in memory,
-so a resend after a restart counts again.
+`ipn_track_id`; one with neither is never deduped) is ignored for five
+days. That record is kept in memory, so a resend after a restart counts
+again. The listener closes the connection after every answer.
 
 ## Matching the caller
 
@@ -117,7 +118,7 @@ your URL, and PayPal confirms those too.
 | `received_at` | When the notification reached sip2nostr, in UTC |
 | `outcome` | `hold_skipped`, `kept_for_next_call` or `not_counted` |
 | `reason` | Why it didn't count; only with `not_counted` |
-| `phone_numbers` | The normalized numbers in the note; not with `not_counted` |
+| `phone_numbers` | The normalized numbers in `note` and `transaction_subject`; not with `not_counted` |
 | `call_id`, `caller_number` | The call whose hold it skipped; only with `hold_skipped` |
 
 A field PayPal left empty is left out, `transaction_id` included. The DM
