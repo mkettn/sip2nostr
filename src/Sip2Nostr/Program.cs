@@ -3,6 +3,7 @@ using Nostr.Sdk;
 using Serilog;
 using Serilog.Events;
 using Sip2Nostr.Config;
+using Sip2Nostr.Payment;
 using Sip2Nostr.Pipeline;
 using Sip2Nostr.Signaling;
 using Sip2Nostr.Sip;
@@ -218,7 +219,8 @@ try
     var voicemailDeliveryBackend = CreateVoicemailDeliveryBackend(config, Log.Logger);
     await using var voicemailSender = new VoicemailSender(config.Nostr, config.Voicemail, voicemailDeliveryBackend, Log.Logger.ForContext<VoicemailSender>());
 
-    var pipeline = CallPipeline.Build(config, voicemailSender, voicemailDeliveryBackend.RequiresPcm, Log.Logger);
+    var paymentGate = config.PaymentActive ? new PaymentGate(TimeProvider.System, Log.Logger.ForContext<PaymentGate>()) : null;
+    var pipeline = CallPipeline.Build(config, voicemailSender, voicemailDeliveryBackend.RequiresPcm, paymentGate, Log.Logger);
 
     if (config.Nostr.Enabled)
     {
@@ -228,6 +230,14 @@ try
         // Warning sometime after the process is already "running" - see
         // NostrSignalingClient.CheckConnectivityAsync.
         await NostrSignalingClient.CheckConnectivityAsync(config.Nostr, Log.Logger.ForContext<NostrSignalingClient>());
+    }
+
+    await using var paymentListener = paymentGate is null
+        ? null
+        : new NostrPaymentListener(config.Nostr, config.Payment, paymentGate, TimeProvider.System, Log.Logger.ForContext<NostrPaymentListener>());
+    if (paymentListener is not null)
+    {
+        await paymentListener.StartAsync();
     }
 
     await using var source = new SipCallSource(config, Log.Logger.ForContext<SipCallSource>());

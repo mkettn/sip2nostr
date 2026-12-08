@@ -226,6 +226,38 @@ public static class ConfigLoader
         {
             ValidateHold(config);
         }
+
+        if (config.PaymentActive)
+        {
+            ValidatePayment(config.Payment);
+        }
+    }
+
+    private static void ValidatePayment(PaymentConfig payment)
+    {
+        if (string.IsNullOrWhiteSpace(payment.NotifierNpub))
+        {
+            throw new ConfigurationException("[payment].notifier_npub must be set to the npub that sends sip2nostr its payment DMs.");
+        }
+
+        try
+        {
+            PublicKey.Parse(payment.NotifierNpub);
+        }
+        catch (Exception)
+        {
+            throw new ConfigurationException($"[payment].notifier_npub \"{payment.NotifierNpub}\" is not a valid npub or hex public key.");
+        }
+
+        if (payment.Currency.Length != 3 || !payment.Currency.All(char.IsAsciiLetterUpper))
+        {
+            throw new ConfigurationException($"[payment].currency must be a three-letter currency code such as \"EUR\", got \"{payment.Currency}\".");
+        }
+
+        if (payment.MinAmount is not double amount || !double.IsFinite(amount) || amount <= 0 || amount > (double)decimal.MaxValue)
+        {
+            throw new ConfigurationException("[payment].min_amount must be set to the smallest payment that skips the hold, above 0.");
+        }
     }
 
     private static void ValidateHold(AppConfig config)

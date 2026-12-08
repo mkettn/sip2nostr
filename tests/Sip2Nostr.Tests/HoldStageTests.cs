@@ -19,13 +19,14 @@ public class HoldStageTests
         HoldConfig hold,
         CallPipelineTests.FakeCall? call = null,
         CallerListConfig? list = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IHoldSkip? skip = null)
     {
         var gate = new CallerListGate(
             [new ConfigCallerListProvider(list ?? new CallerListConfig(), denyUnlisted: false, Serilog.Core.Logger.None)],
             Serilog.Core.Logger.None);
         var logger = new Serilog.LoggerConfiguration().WriteTo.Sink(_waitingForLine).CreateLogger();
-        var stage = new HoldStage(hold, gate, _line, _notices.Add, Path.GetTempPath(), logger);
+        var stage = new HoldStage(hold, gate, _line, skip, _notices.Add, Path.GetTempPath(), logger);
         return stage.RunAsync((call ?? new CallPipelineTests.FakeCall("493000")).Call, ct).WaitAsync(TimeSpan.FromSeconds(10));
     }
 
@@ -141,6 +142,116 @@ public class HoldStageTests
         Assert.False(next.IsCompleted);
         _line.Release("other-call");
         await next.WaitAsync(TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
+    public async Task SkippingEndsTheHoldEarly()
+    {
+        var skip = new FakeSkip();
+        var call = new CallPipelineTests.FakeCall("493000");
+
+        var holding = HoldAsync(new HoldConfig { DelaySeconds = 120 }, call, skip: skip);
+        await skip.Asked.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(holding.IsCompleted);
+        skip.Skip();
+
+        Assert.Equal(StageResult.Continue, await holding);
+        Assert.Equal(1, call.Answers);
+    }
+
+    [Fact]
+    public async Task ASkippedHoldStillWaitsForABusyCallee()
+    {
+        await _line.AcquireAsync("other-call", CancellationToken.None);
+        var skip = new FakeSkip();
+        var call = new CallPipelineTests.FakeCall("493000");
+
+        var holding = HoldAsync(new HoldConfig { DelaySeconds = 120 }, call, skip: skip);
+        await skip.Asked.WaitAsync(TimeSpan.FromSeconds(5));
+        skip.Skip();
+        await _waitingForLine.Reached.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(holding.IsCompleted);
+
+        _line.Release("other-call");
+
+        Assert.Equal(StageResult.Continue, await holding);
+    }
+
+    [Fact]
+    public async Task TheSkipIsCancelledOnceTheHoldEndsAnyway()
+    {
+        var skip = new FakeSkip();
+        var call = new CallPipelineTests.FakeCall("493000");
+
+        var holding = HoldAsync(new HoldConfig { DelaySeconds = 120 }, call, skip: skip);
+        await skip.Asked.WaitAsync(TimeSpan.FromSeconds(5));
+        call.RemoteHangUp();
+
+        Assert.Equal(StageResult.Done, await holding);
+        Assert.True(skip.Token.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task TheSkipIsCancelledOnceTheDelayIsOverEvenIfTheCalleeIsBusy()
+    {
+        await _line.AcquireAsync("other-call", CancellationToken.None);
+        var skip = new FakeSkip();
+        var call = new CallPipelineTests.FakeCall("493000");
+
+        var holding = HoldAsync(new HoldConfig { DelaySeconds = 1 }, call, skip: skip);
+        await _waitingForLine.Reached.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(skip.Token.IsCancellationRequested);
+        call.RemoteHangUp();
+        Assert.Equal(StageResult.Done, await holding);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailingSkipHoldsForTheFullDelay(bool cancelledOnItsOwn)
+    {
+        var skip = new FakeSkip();
+        var call = new CallPipelineTests.FakeCall("493000");
+
+        var holding = HoldAsync(new HoldConfig { DelaySeconds = 120 }, call, skip: skip);
+        await skip.Asked.WaitAsync(TimeSpan.FromSeconds(5));
+        if (cancelledOnItsOwn)
+        {
+            skip.CancelOnItsOwn();
+        }
+        else
+        {
+            skip.Fail();
+        }
+
+        await Task.Delay(300);
+        Assert.False(holding.IsCompleted);
+        call.RemoteHangUp();
+        Assert.Equal(StageResult.Done, await holding);
+    }
+
+    private sealed class FakeSkip : IHoldSkip
+    {
+        private readonly TaskCompletionSource _asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _skip = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Asked => _asked.Task;
+
+        public CancellationToken Token { get; private set; }
+
+        public void Skip() => _skip.SetResult();
+
+        public void Fail() => _skip.SetException(new InvalidOperationException("payment check down"));
+
+        public void CancelOnItsOwn() => _skip.SetCanceled();
+
+        public Task WhenSkippedAsync(Call call, CancellationToken ct)
+        {
+            Token = ct;
+            _asked.SetResult();
+            return _skip.Task.WaitAsync(ct);
+        }
     }
 
     private sealed class WaitingForLineSink : ILogEventSink

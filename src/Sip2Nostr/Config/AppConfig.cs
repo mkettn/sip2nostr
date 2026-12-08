@@ -53,8 +53,14 @@ public sealed class AppConfig
     [property: TomlPropertyName("hold")]
     public HoldConfig Hold { get; init; } = new();
 
+    [property: TomlPropertyName("payment")]
+    public PaymentConfig Payment { get; init; } = new();
+
     [property: TomlIgnore]
     public bool HoldActive => Nostr.Enabled && Hold.Enabled;
+
+    [property: TomlIgnore]
+    public bool PaymentActive => HoldActive && Payment.Enabled;
 }
 
 public sealed class SipConfig
@@ -210,6 +216,23 @@ public sealed class HoldConfig
     // exactly this long, looping `sound` (or silence without one).
     [property: TomlPropertyName("delay_seconds")]
     public int? DelaySeconds { get; init; }
+}
+
+// A payment, reported by a DM from notifier_npub, ends the payer's hold
+// early - see docs/payment.md.
+public sealed class PaymentConfig
+{
+    [property: TomlPropertyName("enabled")]
+    public bool Enabled { get; init; } = false;
+
+    [property: TomlPropertyName("notifier_npub")]
+    public string? NotifierNpub { get; init; }
+
+    [property: TomlPropertyName("currency")]
+    public string Currency { get; init; } = "EUR";
+
+    [property: TomlPropertyName("min_amount")]
+    public double? MinAmount { get; init; }
 }
 
 // Answering-machine fallback for when [nostr] is enabled but the callee
