@@ -93,7 +93,8 @@ enabled = false
 # A caller on hold who sends at least min_amount with PayPal, with their
 # phone number in the note, is put through straight away. Tell them how
 # in [hold].sound. Needs [hold] and IPN turned on in PayPal, reaching
-# `listen` through your HTTPS reverse proxy. See docs/payment.md.
+# `listen` through your HTTPS reverse proxy. Every payment PayPal
+# confirms is also sent to target_npub as a JSON DM. See docs/payment.md.
 enabled = false
 # listen = "http://127.0.0.1:8089/paypal/ipn/"
 # receiver_email = "me@example.com"

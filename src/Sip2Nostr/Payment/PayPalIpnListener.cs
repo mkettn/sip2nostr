@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using Serilog;
 using Sip2Nostr.Config;
+using Sip2Nostr.Voicemail;
 
 namespace Sip2Nostr.Payment;
 
@@ -19,6 +20,7 @@ public sealed class PayPalIpnListener : IAsyncDisposable
 
     private readonly PayPalConfig _config;
     private readonly PaymentGate _gate;
+    private readonly Action<SendJob> _enqueueNotice;
     private readonly HttpClient _http;
     private readonly ILogger _logger;
     private readonly HttpListener _listener = new();
@@ -30,10 +32,11 @@ public sealed class PayPalIpnListener : IAsyncDisposable
 
     public Task WhenIdle => Task.WhenAll(_inFlight.Keys);
 
-    public PayPalIpnListener(PayPalConfig config, PaymentGate gate, HttpClient http, ILogger logger)
+    public PayPalIpnListener(PayPalConfig config, PaymentGate gate, Action<SendJob> enqueueNotice, HttpClient http, ILogger logger)
     {
         _config = config;
         _gate = gate;
+        _enqueueNotice = enqueueNotice;
         _http = http;
         _logger = logger;
     }
@@ -168,21 +171,28 @@ public sealed class PayPalIpnListener : IAsyncDisposable
             return;
         }
 
+        // PayPal can resend a notification whose 200 didn't reach it, so
+        // the same one can arrive twice; a payment's later status (e.g.
+        // Pending, then Completed) is a new notification.
+        var transactionId = fields.GetValueOrDefault("txn_id") ?? string.Empty;
+        if (!FirstTimeSeen($"{transactionId}:{fields.GetValueOrDefault("payment_status")}"))
+        {
+            return;
+        }
+
         var paidNumbers = PayPalIpn.PaidNumbers(fields, _config, out var reason);
+        SkippedHold? skipped = null;
         if (paidNumbers is null)
         {
-            _logger.Information("PayPal payment {TransactionId} doesn't skip a hold: {Reason}.", fields.GetValueOrDefault("txn_id"), reason);
-            return;
+            _logger.Information("PayPal payment {TransactionId} doesn't skip a hold: {Reason}.", transactionId, reason);
         }
-
-        // PayPal can resend a notification whose 200 didn't reach it, so
-        // the same payment can arrive twice.
-        if (!FirstTimeSeen(fields.GetValueOrDefault("txn_id") ?? string.Empty))
+        else
         {
-            return;
+            skipped = _gate.RecordPayment(paidNumbers);
         }
 
-        _gate.RecordPayment(paidNumbers);
+        var notice = PayPalIpn.Notice(fields, DateTimeOffset.UtcNow, paidNumbers, reason, skipped);
+        _enqueueNotice(new PaymentNoticeJob(skipped?.CallerNumber ?? string.Empty, skipped?.CallId ?? transactionId, notice.ToJson()));
     }
 
     private async Task<byte[]?> ReadBodyAsync(HttpListenerRequest request)

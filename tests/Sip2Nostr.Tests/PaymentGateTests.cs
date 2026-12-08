@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Sip2Nostr.Config;
+using System.Text.Json;
 using Sip2Nostr.Payment;
+using Sip2Nostr.Voicemail;
 using Xunit;
 
 namespace Sip2Nostr.Tests;
@@ -10,6 +12,7 @@ namespace Sip2Nostr.Tests;
 public class PaymentGateTests
 {
     private readonly ManualTime _time = new();
+    private readonly List<SendJob> _notices = [];
     private readonly PaymentGate _gate;
 
     public PaymentGateTests() => _gate = new PaymentGate(_time, Serilog.Core.Logger.None);
@@ -152,6 +155,12 @@ public class PaymentGateTests
         Assert.StartsWith("cmd=_notify-validate&", verifier.LastBody);
         Assert.EndsWith(Ipn(), verifier.LastBody);
         Assert.False(second.IsCompleted);
+
+        var notice = Assert.IsType<PaymentNoticeJob>(Assert.Single(_notices));
+        Assert.Equal(call.Call.CallId, notice.CallId);
+        using var json = JsonDocument.Parse(notice.Json);
+        Assert.Equal(PaymentOutcome.HoldSkipped, json.RootElement.GetProperty("outcome").GetString());
+        Assert.Equal("4930123456", json.RootElement.GetProperty("caller_number").GetString());
     }
 
     [Fact]
@@ -169,6 +178,57 @@ public class PaymentGateTests
         }
 
         Assert.False(skipped.IsCompleted);
+        Assert.Empty(_notices);
+    }
+
+    [Fact]
+    public async Task TheListenerForwardsEachStatusOfAPaymentOnce()
+    {
+        var verifier = new FakePayPal("VERIFIED");
+
+        await using (var listener = StartListener(verifier, out var url))
+        {
+            using var client = new HttpClient();
+            foreach (var status in new[] { "Pending", "Pending", "Completed" })
+            {
+                await client.PostAsync(url, new StringContent(Ipn(("payment_status", status)), Encoding.ASCII, "application/x-www-form-urlencoded"));
+            }
+
+            await listener.WhenIdle.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        Assert.Equal(
+            [PaymentOutcome.NotCounted, PaymentOutcome.KeptForNextCall],
+            _notices.Select(notice => JsonDocument.Parse(((PaymentNoticeJob)notice).Json).RootElement.GetProperty("outcome").GetString()));
+    }
+
+    [Fact]
+    public void TheNoticeCarriesThePaymentAndWhatItDid()
+    {
+        var fields = PayPalIpn.ParseForm(Ipn(("first_name", "Jane"), ("last_name", "Doe"), ("payer_email", "jane%40example.com")));
+        var received = new DateTimeOffset(2026, 12, 8, 10, 0, 0, TimeSpan.Zero);
+
+        var json = PayPalIpn.Notice(fields, received, ["4930123456"], string.Empty, new SkippedHold("call-1", "4930123456")).ToJson();
+
+        Assert.Equal(
+            ("{'type':'paypal_payment','transaction_id':'61E67681CH3238416','transaction_type':'send_money','status':'Completed'," +
+             "'amount':'1.50','currency':'EUR','payer_name':'Jane Doe','payer_email':'jane@example.com','note':'+49 30 123456'," +
+             "'received_at':'2026-12-08T10:00:00+00:00','outcome':'hold_skipped','phone_numbers':['4930123456']," +
+             "'call_id':'call-1','caller_number':'4930123456'}").Replace('\'', '"'),
+            json);
+    }
+
+    [Fact]
+    public void ANoticeForAPaymentThatDidNotCountSaysWhy()
+    {
+        var fields = PayPalIpn.ParseForm(Ipn(("memo", "thanks")));
+        var paidNumbers = PayPalIpn.PaidNumbers(fields, PayPal, out var reason);
+
+        using var json = JsonDocument.Parse(PayPalIpn.Notice(fields, DateTimeOffset.UtcNow, paidNumbers, reason, null).ToJson());
+
+        Assert.Equal(PaymentOutcome.NotCounted, json.RootElement.GetProperty("outcome").GetString());
+        Assert.Equal("its note holds no phone number", json.RootElement.GetProperty("reason").GetString());
+        Assert.False(json.RootElement.TryGetProperty("call_id", out _));
     }
 
     [Theory]
@@ -195,7 +255,7 @@ public class PaymentGateTests
 
         url = $"http://127.0.0.1:{port}/paypal/ipn/";
         var config = new PayPalConfig { Enabled = true, ReceiverEmail = "me@example.com", MinAmount = 1.5, Listen = url };
-        var listener = new PayPalIpnListener(config, _gate, new HttpClient(verifier), Serilog.Core.Logger.None);
+        var listener = new PayPalIpnListener(config, _gate, _notices.Add, new HttpClient(verifier), Serilog.Core.Logger.None);
         listener.Start();
         return listener;
     }

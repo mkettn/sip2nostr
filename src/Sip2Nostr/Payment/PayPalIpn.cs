@@ -65,10 +65,40 @@ public static partial class PayPalIpn
         return numbers;
     }
 
+    public static PaymentNotice Notice(
+        IReadOnlyDictionary<string, string> fields,
+        DateTimeOffset receivedAt,
+        IReadOnlyList<string>? paidNumbers,
+        string reason,
+        SkippedHold? skipped)
+    {
+        var payerName = $"{Field(fields, "first_name")} {Field(fields, "last_name")}".Trim();
+        var note = Field(fields, "memo") is { Length: > 0 } memo ? memo : Field(fields, "transaction_subject");
+        return new PaymentNotice
+        {
+            TransactionId = Field(fields, "txn_id"),
+            TransactionType = OrNull(Field(fields, "txn_type")),
+            Status = Field(fields, "payment_status"),
+            Amount = Field(fields, "mc_gross"),
+            Currency = Field(fields, "mc_currency"),
+            PayerName = OrNull(payerName),
+            PayerEmail = OrNull(Field(fields, "payer_email")),
+            Note = OrNull(note),
+            ReceivedAt = receivedAt,
+            Outcome = paidNumbers is null ? PaymentOutcome.NotCounted : skipped is null ? PaymentOutcome.KeptForNextCall : PaymentOutcome.HoldSkipped,
+            Reason = paidNumbers is null ? reason : null,
+            PhoneNumbers = paidNumbers,
+            CallId = skipped?.CallId,
+            CallerNumber = skipped?.CallerNumber,
+        };
+    }
+
     public static IEnumerable<string> NumbersInNote(string note) =>
         PhoneNumberPattern().Matches(note.Replace("(0)", string.Empty, StringComparison.Ordinal))
             .Select(candidate => PhoneNumberNormalizer.Normalize(candidate.Value))
             .Where(number => number.TrimStart('0').Length >= PaymentGate.MinNumberDigits);
+
+    private static string? OrNull(string value) => value.Length == 0 ? null : value;
 
     private static string Field(IReadOnlyDictionary<string, string> fields, string key) =>
         fields.TryGetValue(key, out var value) ? value : string.Empty;

@@ -223,7 +223,7 @@ try
     using var payPalHttp = new HttpClient();
     await using var payPalListener = paymentGate is null
         ? null
-        : new PayPalIpnListener(config.PayPal, paymentGate, payPalHttp, Log.Logger.ForContext<PayPalIpnListener>());
+        : new PayPalIpnListener(config.PayPal, paymentGate, voicemailSender.Enqueue, payPalHttp, Log.Logger.ForContext<PayPalIpnListener>());
     payPalListener?.Start();
 
     var pipeline = CallPipeline.Build(config, voicemailSender, voicemailDeliveryBackend.RequiresPcm, paymentGate, Log.Logger);

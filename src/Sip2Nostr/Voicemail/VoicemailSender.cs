@@ -175,6 +175,7 @@ public sealed class VoicemailSender : IAsyncDisposable
             {
                 MissedCallNoticeJob notice => BuildMissedCallNoticeContent(notice),
                 HoldNoticeJob hold => BuildHoldNoticeContent(hold),
+                PaymentNoticeJob payment => BuildPaymentNoticeContent(payment),
                 VoicemailAudioJob audio => await _deliveryBackend.BuildContentAsync(audio, ct),
                 _ => throw new NotSupportedException($"Unknown send job type {job.GetType()}."),
             };
@@ -256,6 +257,12 @@ public sealed class VoicemailSender : IAsyncDisposable
         var content = $"📞 Call from {hold.CallerNumber} is on hold - ringing you in about {hold.DelaySeconds}s.";
         var tags = new List<Tag> { Tag.Parse(["alt", "sip2nostr call on hold"]) };
         return (content, tags, "call-hold notice", VoicemailContentKind.PrivateMessage);
+    }
+
+    private static (string Content, List<Tag> Tags, string Description, VoicemailContentKind Kind) BuildPaymentNoticeContent(PaymentNoticeJob payment)
+    {
+        var tags = new List<Tag> { Tag.Parse(["alt", "sip2nostr PayPal payment (JSON)"]) };
+        return (payment.Json, tags, "PayPal payment notice", VoicemailContentKind.PrivateMessage);
     }
 
     public async ValueTask DisposeAsync()

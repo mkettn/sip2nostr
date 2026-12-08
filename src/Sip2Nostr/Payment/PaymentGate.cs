@@ -6,6 +6,8 @@ namespace Sip2Nostr.Payment;
 
 // Skips the hold of a caller whose phone number came with a payment - see
 // docs/payment.md.
+public sealed record SkippedHold(string CallId, string CallerNumber);
+
 public sealed class PaymentGate(TimeProvider time, ILogger logger) : IHoldSkip
 {
     public static readonly TimeSpan UnclaimedLifetime = TimeSpan.FromHours(1);
@@ -14,7 +16,7 @@ public sealed class PaymentGate(TimeProvider time, ILogger logger) : IHoldSkip
     public const int MinNumberDigits = 6;
 
     private readonly object _lock = new();
-    private readonly List<(string CallerNumber, TaskCompletionSource Skip)> _waiting = [];
+    private readonly List<(string CallId, string CallerNumber, TaskCompletionSource Skip)> _waiting = [];
     private readonly List<(IReadOnlyList<string> PaidNumbers, DateTimeOffset ReceivedAt)> _unclaimed = [];
 
     public Task WhenSkippedAsync(Call call, CancellationToken ct)
@@ -31,7 +33,7 @@ public sealed class PaymentGate(TimeProvider time, ILogger logger) : IHoldSkip
                 return Task.CompletedTask;
             }
 
-            _waiting.Add((call.CallerNumber, skip));
+            _waiting.Add((call.CallId, call.CallerNumber, skip));
         }
 
         // Settled under the lock, like RecordPayment's completion, so a
@@ -48,19 +50,20 @@ public sealed class PaymentGate(TimeProvider time, ILogger logger) : IHoldSkip
     }
 
     // A note can hold several numbers; the payment skips one hold of the
-    // first caller any of them matches.
-    public void RecordPayment(IReadOnlyList<string> paidNumbers)
+    // first caller any of them matches. Returns that call, or null when
+    // the payment is kept for a later one.
+    public SkippedHold? RecordPayment(IReadOnlyList<string> paidNumbers)
     {
         lock (_lock)
         {
             var waiting = _waiting.FindIndex(waiting => MatchesAny(waiting.CallerNumber, paidNumbers));
             if (waiting >= 0)
             {
-                var (callerNumber, skip) = _waiting[waiting];
+                var (callId, callerNumber, skip) = _waiting[waiting];
                 _waiting.RemoveAt(waiting);
                 skip.TrySetResult();
-                logger.Information("Payment received for {CallerNumber}; skipping their hold.", callerNumber);
-                return;
+                logger.Information("Payment received for {CallerNumber}; skipping the hold of call {CallId}.", callerNumber, callId);
+                return new SkippedHold(callId, callerNumber);
             }
 
             DropExpired();
@@ -69,6 +72,7 @@ public sealed class PaymentGate(TimeProvider time, ILogger logger) : IHoldSkip
                 "Payment received for {PaidNumbers}, who isn't on hold; it skips their next hold within {LifetimeMinutes} minutes.",
                 paidNumbers,
                 UnclaimedLifetime.TotalMinutes);
+            return null;
         }
     }
 

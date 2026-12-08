@@ -53,9 +53,10 @@ later. At most 16 notifications are handled at once; more get `503`.
   isn't documented, so both are read.
 
 A payment is used once: PayPal resends a notification for up to four
-days until it sees the `200`, so a repeated `txn_id` is ignored for five
-days. That record is kept in memory, so a resend after a restart counts
-again.
+days until it sees the `200`, so a notification with the same `txn_id`
+and `payment_status` as an earlier one (or, without a `txn_id`, the same
+`ipn_track_id`) is ignored for five days. That
+record is kept in memory, so a resend after a restart counts again.
 
 ## Matching the caller
 
@@ -76,12 +77,53 @@ whose call dropped, isn't charged twice. Kept payments live in memory and
 are lost on restart. A skipped hold still waits for you if you're on
 another call (`docs/hold.md`).
 
+## The payment DM
+
+Every notification PayPal confirms - a payment that counted or not, and
+each later status of one, such as `Pending` and then `Completed` - is
+sent to `target_npub` as a NIP-17 DM whose text is one JSON object
+(`Payment/PaymentNotice.cs`), for a script or bot to read:
+
+```json
+{
+  "type": "paypal_payment",
+  "transaction_id": "61E67681CH3238416",
+  "transaction_type": "send_money",
+  "status": "Completed",
+  "amount": "2.00",
+  "currency": "EUR",
+  "payer_name": "Jane Doe",
+  "payer_email": "jane@example.com",
+  "note": "+49 30 123456",
+  "received_at": "2026-12-08T10:00:00+00:00",
+  "outcome": "hold_skipped",
+  "phone_numbers": ["4930123456"],
+  "call_id": "6f1c...",
+  "caller_number": "4930123456"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `type` | Always `paypal_payment` |
+| `transaction_id`, `transaction_type`, `status` | PayPal's `txn_id`, `txn_type` and `payment_status` |
+| `amount`, `currency` | `mc_gross` and `mc_currency`, as PayPal sent them |
+| `payer_name`, `payer_email` | `first_name` `last_name` and `payer_email` |
+| `note` | `memo`, or `transaction_subject` if that's empty |
+| `received_at` | When sip2nostr received it, in UTC |
+| `outcome` | `hold_skipped`, `kept_for_next_call` or `not_counted` |
+| `reason` | Why it didn't count; only with `not_counted` |
+| `phone_numbers` | The normalized numbers in the note; not with `not_counted` |
+| `call_id`, `caller_number` | The call whose hold it skipped; only with `hold_skipped` |
+
+A field PayPal left empty is left out. The DM carries an `alt` tag, so a
+client that shows it as plain text still says what it is.
+
 ## Not covered
 
 - No refunds: a payment that arrives after the hold ended on its own is
   kept for the next call, not returned, and a refund or reversal never
   takes back a skip.
-- The DM to `target_npub` doesn't say the caller paid; PayPal tells you.
 - IPN is PayPal's older notification service. This hasn't been tried
   against a live or sandbox PayPal account yet, so whether a note typed
   in today's PayPal app reaches `memo` or `transaction_subject` is
