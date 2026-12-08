@@ -137,6 +137,7 @@ public sealed class PayPalIpnListener : IAsyncDisposable
     // wrong before then leaves the 500 for it to try again later.
     private async Task HandleAsync(HttpListenerContext context)
     {
+        var receivedAt = DateTimeOffset.UtcNow;
         using var response = context.Response;
         response.StatusCode = (int)HttpStatusCode.InternalServerError;
         var body = context.Request.HttpMethod == "POST" ? await ReadBodyAsync(context.Request) : null;
@@ -171,11 +172,24 @@ public sealed class PayPalIpnListener : IAsyncDisposable
             return;
         }
 
+        // Anyone can point their own PayPal transactions' notifications
+        // here, and PayPal verifies those too; only your account's are
+        // yours to hear about.
+        if (!PayPalIpn.IsForReceiver(fields, _config))
+        {
+            _logger.Information("Ignoring PayPal notification {TransactionId}: it is for another account.", fields.GetValueOrDefault("txn_id"));
+            return;
+        }
+
         // PayPal can resend a notification whose 200 didn't reach it, so
         // the same one can arrive twice; a payment's later status (e.g.
         // Pending, then Completed) is a new notification.
         var transactionId = fields.GetValueOrDefault("txn_id") ?? string.Empty;
-        if (!FirstTimeSeen($"{transactionId}:{fields.GetValueOrDefault("payment_status")}"))
+        var trackId = fields.GetValueOrDefault("ipn_track_id") ?? string.Empty;
+        var notificationKey = transactionId.Length > 0
+            ? $"txn:{transactionId}:{fields.GetValueOrDefault("payment_status")}"
+            : trackId.Length > 0 ? $"ipn:{trackId}" : null;
+        if (notificationKey is not null && !FirstTimeSeen(notificationKey))
         {
             return;
         }
@@ -191,8 +205,8 @@ public sealed class PayPalIpnListener : IAsyncDisposable
             skipped = _gate.RecordPayment(paidNumbers);
         }
 
-        var notice = PayPalIpn.Notice(fields, DateTimeOffset.UtcNow, paidNumbers, reason, skipped);
-        _enqueueNotice(new PaymentNoticeJob(skipped?.CallerNumber ?? string.Empty, skipped?.CallId ?? transactionId, notice.ToJson()));
+        var notice = PayPalIpn.Notice(fields, receivedAt, paidNumbers, reason, skipped);
+        _enqueueNotice(new PaymentNoticeJob(transactionId, notice.ToJson()));
     }
 
     private async Task<byte[]?> ReadBodyAsync(HttpListenerRequest request)

@@ -4,10 +4,10 @@ using Sip2Nostr.Stages;
 
 namespace Sip2Nostr.Payment;
 
-// Skips the hold of a caller whose phone number came with a payment - see
-// docs/payment.md.
 public sealed record SkippedHold(string CallId, string CallerNumber);
 
+// Skips the hold of a caller whose phone number came with a payment - see
+// docs/payment.md.
 public sealed class PaymentGate(TimeProvider time, ILogger logger) : IHoldSkip
 {
     public static readonly TimeSpan UnclaimedLifetime = TimeSpan.FromHours(1);

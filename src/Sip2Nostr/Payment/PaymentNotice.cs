@@ -24,19 +24,25 @@ public sealed record PaymentNotice
     public string Type { get; init; } = "paypal_payment";
 
     [JsonPropertyName("transaction_id")]
-    public required string TransactionId { get; init; }
+    public string? TransactionId { get; init; }
+
+    [JsonPropertyName("parent_transaction_id")]
+    public string? ParentTransactionId { get; init; }
 
     [JsonPropertyName("transaction_type")]
     public string? TransactionType { get; init; }
 
     [JsonPropertyName("status")]
-    public required string Status { get; init; }
+    public string? Status { get; init; }
+
+    [JsonPropertyName("reason_code")]
+    public string? ReasonCode { get; init; }
 
     [JsonPropertyName("amount")]
-    public required string Amount { get; init; }
+    public string? Amount { get; init; }
 
     [JsonPropertyName("currency")]
-    public required string Currency { get; init; }
+    public string? Currency { get; init; }
 
     [JsonPropertyName("payer_name")]
     public string? PayerName { get; init; }
@@ -46,6 +52,9 @@ public sealed record PaymentNotice
 
     [JsonPropertyName("note")]
     public string? Note { get; init; }
+
+    [JsonPropertyName("transaction_subject")]
+    public string? TransactionSubject { get; init; }
 
     [JsonPropertyName("received_at")]
     public required DateTimeOffset ReceivedAt { get; init; }

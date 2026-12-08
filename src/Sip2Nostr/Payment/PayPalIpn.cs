@@ -32,7 +32,7 @@ public static partial class PayPalIpn
             return null;
         }
 
-        if (!string.Equals(Field(fields, "receiver_email"), config.ReceiverEmail, StringComparison.OrdinalIgnoreCase))
+        if (!IsForReceiver(fields, config))
         {
             reason = "it was paid to another account";
             return null;
@@ -65,6 +65,9 @@ public static partial class PayPalIpn
         return numbers;
     }
 
+    public static bool IsForReceiver(IReadOnlyDictionary<string, string> fields, PayPalConfig config) =>
+        string.Equals(Field(fields, "receiver_email"), config.ReceiverEmail, StringComparison.OrdinalIgnoreCase);
+
     public static PaymentNotice Notice(
         IReadOnlyDictionary<string, string> fields,
         DateTimeOffset receivedAt,
@@ -73,17 +76,19 @@ public static partial class PayPalIpn
         SkippedHold? skipped)
     {
         var payerName = $"{Field(fields, "first_name")} {Field(fields, "last_name")}".Trim();
-        var note = Field(fields, "memo") is { Length: > 0 } memo ? memo : Field(fields, "transaction_subject");
         return new PaymentNotice
         {
-            TransactionId = Field(fields, "txn_id"),
+            TransactionId = OrNull(Field(fields, "txn_id")),
+            ParentTransactionId = OrNull(Field(fields, "parent_txn_id")),
             TransactionType = OrNull(Field(fields, "txn_type")),
-            Status = Field(fields, "payment_status"),
-            Amount = Field(fields, "mc_gross"),
-            Currency = Field(fields, "mc_currency"),
+            Status = OrNull(Field(fields, "payment_status")),
+            ReasonCode = OrNull(Field(fields, "reason_code")),
+            Amount = OrNull(Field(fields, "mc_gross")),
+            Currency = OrNull(Field(fields, "mc_currency")),
             PayerName = OrNull(payerName),
             PayerEmail = OrNull(Field(fields, "payer_email")),
-            Note = OrNull(note),
+            Note = OrNull(Field(fields, "memo")),
+            TransactionSubject = OrNull(Field(fields, "transaction_subject")),
             ReceivedAt = receivedAt,
             Outcome = paidNumbers is null ? PaymentOutcome.NotCounted : skipped is null ? PaymentOutcome.KeptForNextCall : PaymentOutcome.HoldSkipped,
             Reason = paidNumbers is null ? reason : null,

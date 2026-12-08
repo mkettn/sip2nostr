@@ -139,7 +139,7 @@ public class PaymentGateTests
 
         await using (var listener = StartListener(verifier, out var url))
         {
-            using var client = new HttpClient();
+            using var client = NotifyingClient();
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 var response = await client.PostAsync(url, new StringContent(Ipn(), Encoding.ASCII, "application/x-www-form-urlencoded"));
@@ -157,8 +157,9 @@ public class PaymentGateTests
         Assert.False(second.IsCompleted);
 
         var notice = Assert.IsType<PaymentNoticeJob>(Assert.Single(_notices));
-        Assert.Equal(call.Call.CallId, notice.CallId);
+        Assert.Equal("61E67681CH3238416", notice.TransactionId);
         using var json = JsonDocument.Parse(notice.Json);
+        Assert.Equal(call.Call.CallId, json.RootElement.GetProperty("call_id").GetString());
         Assert.Equal(PaymentOutcome.HoldSkipped, json.RootElement.GetProperty("outcome").GetString());
         Assert.Equal("4930123456", json.RootElement.GetProperty("caller_number").GetString());
     }
@@ -171,7 +172,7 @@ public class PaymentGateTests
 
         await using (var listener = StartListener(verifier, out var url))
         {
-            using var client = new HttpClient();
+            using var client = NotifyingClient();
             await client.PostAsync(url, new StringContent(Ipn(), Encoding.ASCII, "application/x-www-form-urlencoded"));
             await verifier.Calls(1).WaitAsync(TimeSpan.FromSeconds(5));
             await listener.WhenIdle.WaitAsync(TimeSpan.FromSeconds(5));
@@ -188,7 +189,7 @@ public class PaymentGateTests
 
         await using (var listener = StartListener(verifier, out var url))
         {
-            using var client = new HttpClient();
+            using var client = NotifyingClient();
             foreach (var status in new[] { "Pending", "Pending", "Completed" })
             {
                 await client.PostAsync(url, new StringContent(Ipn(("payment_status", status)), Encoding.ASCII, "application/x-www-form-urlencoded"));
@@ -200,6 +201,67 @@ public class PaymentGateTests
         Assert.Equal(
             [PaymentOutcome.NotCounted, PaymentOutcome.KeptForNextCall],
             _notices.Select(notice => JsonDocument.Parse(((PaymentNoticeJob)notice).Json).RootElement.GetProperty("outcome").GetString()));
+    }
+
+    [Fact]
+    public async Task TheListenerForwardsNotificationsWithoutATransactionIdByTheirTrackId()
+    {
+        var verifier = new FakePayPal("VERIFIED");
+
+        await using (var listener = StartListener(verifier, out var url))
+        {
+            using var client = NotifyingClient();
+            foreach (var trackId in new[] { "track-1", "track-2", "track-1" })
+            {
+                var body = Ipn(("txn_id", ""), ("txn_type", "subscr_signup"), ("payment_status", ""), ("ipn_track_id", trackId));
+                await client.PostAsync(url, new StringContent(body, Encoding.ASCII, "application/x-www-form-urlencoded"));
+            }
+
+            await listener.WhenIdle.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        Assert.Equal(2, _notices.Count);
+        using var json = JsonDocument.Parse(((PaymentNoticeJob)_notices[0]).Json);
+        Assert.False(json.RootElement.TryGetProperty("transaction_id", out _));
+        Assert.False(json.RootElement.TryGetProperty("status", out _));
+    }
+
+    [Fact]
+    public async Task TheListenerDropsNotificationsForAnotherAccount()
+    {
+        var verifier = new FakePayPal("VERIFIED");
+        var skipped = _gate.WhenSkippedAsync(new CallPipelineTests.FakeCall("4930123456").Call, CancellationToken.None);
+
+        await using (var listener = StartListener(verifier, out var url))
+        {
+            using var client = NotifyingClient();
+            await client.PostAsync(url, new StringContent(Ipn(("receiver_email", "someone%40example.org")), Encoding.ASCII, "application/x-www-form-urlencoded"));
+            await listener.WhenIdle.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        Assert.Empty(_notices);
+        Assert.False(skipped.IsCompleted);
+    }
+
+    [Fact]
+    public void TheNoticeEscapesTheNote()
+    {
+        var fields = PayPalIpn.ParseForm(Ipn(("memo", "say+%22hi%22%0Anow+%E2%9C%93")));
+
+        using var json = JsonDocument.Parse(PayPalIpn.Notice(fields, DateTimeOffset.UtcNow, null, "x", null).ToJson());
+
+        Assert.Equal("say \"hi\"\nnow \u2713", json.RootElement.GetProperty("note").GetString());
+    }
+
+    [Fact]
+    public void ARefundNoticeNamesThePaymentItRefunds()
+    {
+        var fields = PayPalIpn.ParseForm(Ipn(("txn_id", "REFUND1"), ("parent_txn_id", "61E67681CH3238416"), ("payment_status", "Refunded"), ("reason_code", "refund"), ("mc_gross", "-1.50")));
+
+        using var json = JsonDocument.Parse(PayPalIpn.Notice(fields, DateTimeOffset.UtcNow, null, "x", null).ToJson());
+
+        Assert.Equal("61E67681CH3238416", json.RootElement.GetProperty("parent_transaction_id").GetString());
+        Assert.Equal("refund", json.RootElement.GetProperty("reason_code").GetString());
     }
 
     [Fact]
@@ -240,10 +302,20 @@ public class PaymentGateTests
         var verifier = new FakePayPal(answer);
 
         await using var listener = StartListener(verifier, out var url);
-        using var client = new HttpClient();
+        using var client = NotifyingClient();
         var response = await client.PostAsync(url, new StringContent(Ipn(), Encoding.ASCII, "application/x-www-form-urlencoded"));
 
         Assert.Equal(expected, response.StatusCode);
+    }
+
+    // One connection per notification, as PayPal sends them: reusing a
+    // kept-alive connection to HttpListener intermittently fails with
+    // "the response ended prematurely" on Linux.
+    private static HttpClient NotifyingClient()
+    {
+        var client = new HttpClient();
+        client.DefaultRequestHeaders.ConnectionClose = true;
+        return client;
     }
 
     private PayPalIpnListener StartListener(FakePayPal verifier, out string url)

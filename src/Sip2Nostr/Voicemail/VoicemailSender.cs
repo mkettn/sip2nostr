@@ -48,7 +48,7 @@ public sealed class VoicemailSender : IAsyncDisposable
         }
         else
         {
-            _logger.Information("Queued notice for call {CallId} for delivery.", job.CallId);
+            _logger.Information("Queued notice for {Subject} for delivery.", job.Subject);
         }
 
         _queue.Writer.TryWrite(job);
@@ -193,7 +193,7 @@ public sealed class VoicemailSender : IAsyncDisposable
         }
         catch (Exception exception)
         {
-            _logger.Error(exception, "Failed to prepare notice for call {CallId} for sending.", job.CallId);
+            _logger.Error(exception, "Failed to prepare notice for {Subject} for sending.", job.Subject);
             return null;
         }
     }
@@ -227,9 +227,9 @@ public sealed class VoicemailSender : IAsyncDisposable
             PublishOutcome.ThrowIfFailed(_logger, prepared.Description, output);
 
             _logger.Information(
-                "Sent {Description} for call {CallId} to target_npub over Nostr.",
+                "Sent {Description} for {Subject} to target_npub over Nostr.",
                 prepared.Description,
-                prepared.Job.CallId);
+                prepared.Job.Subject);
         }
         catch (Exception exception) when (prepared.Job is VoicemailAudioJob audioJob)
         {
@@ -241,7 +241,7 @@ public sealed class VoicemailSender : IAsyncDisposable
         }
         catch (Exception exception)
         {
-            _logger.Error(exception, "Failed to send notice for call {CallId} over Nostr.", prepared.Job.CallId);
+            _logger.Error(exception, "Failed to send notice for {Subject} over Nostr.", prepared.Job.Subject);
         }
     }
 

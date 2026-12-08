@@ -55,8 +55,8 @@ later. At most 16 notifications are handled at once; more get `503`.
 A payment is used once: PayPal resends a notification for up to four
 days until it sees the `200`, so a notification with the same `txn_id`
 and `payment_status` as an earlier one (or, without a `txn_id`, the same
-`ipn_track_id`) is ignored for five days. That
-record is kept in memory, so a resend after a restart counts again.
+`ipn_track_id`) is ignored for five days. That record is kept in memory,
+so a resend after a restart counts again.
 
 ## Matching the caller
 
@@ -79,10 +79,13 @@ another call (`docs/hold.md`).
 
 ## The payment DM
 
-Every notification PayPal confirms - a payment that counted or not, and
-each later status of one, such as `Pending` and then `Completed` - is
-sent to `target_npub` as a NIP-17 DM whose text is one JSON object
-(`Payment/PaymentNotice.cs`), for a script or bot to read:
+Every notification PayPal confirms for `[paypal].receiver_email` - a
+payment that counted or not, a refund or reversal, and each later status
+of one, such as `Pending` and then `Completed` - is sent to `target_npub`
+as a NIP-17 DM whose text is one JSON object (`Payment/PaymentNotice.cs`),
+for a script or bot to read. Notifications for other accounts are only
+logged: anyone can point their own PayPal transactions' notifications at
+your URL, and PayPal confirms those too.
 
 ```json
 {
@@ -95,7 +98,7 @@ sent to `target_npub` as a NIP-17 DM whose text is one JSON object
   "payer_name": "Jane Doe",
   "payer_email": "jane@example.com",
   "note": "+49 30 123456",
-  "received_at": "2026-12-08T10:00:00+00:00",
+  "received_at": "2026-12-08T10:00:00.1234567+00:00",
   "outcome": "hold_skipped",
   "phone_numbers": ["4930123456"],
   "call_id": "6f1c...",
@@ -107,17 +110,21 @@ sent to `target_npub` as a NIP-17 DM whose text is one JSON object
 |---|---|
 | `type` | Always `paypal_payment` |
 | `transaction_id`, `transaction_type`, `status` | PayPal's `txn_id`, `txn_type` and `payment_status` |
+| `parent_transaction_id`, `reason_code` | `parent_txn_id` and `reason_code`: for a refund or reversal, the payment it undoes and why |
 | `amount`, `currency` | `mc_gross` and `mc_currency`, as PayPal sent them |
 | `payer_name`, `payer_email` | `first_name` `last_name` and `payer_email` |
-| `note` | `memo`, or `transaction_subject` if that's empty |
-| `received_at` | When sip2nostr received it, in UTC |
+| `note`, `transaction_subject` | `memo` and `transaction_subject`, both read for phone numbers |
+| `received_at` | When the notification reached sip2nostr, in UTC |
 | `outcome` | `hold_skipped`, `kept_for_next_call` or `not_counted` |
 | `reason` | Why it didn't count; only with `not_counted` |
 | `phone_numbers` | The normalized numbers in the note; not with `not_counted` |
 | `call_id`, `caller_number` | The call whose hold it skipped; only with `hold_skipped` |
 
-A field PayPal left empty is left out. The DM carries an `alt` tag, so a
-client that shows it as plain text still says what it is.
+A field PayPal left empty is left out, `transaction_id` included. The DM
+carries an `alt` tag, so a client that shows it as plain text still says
+what it is. Like the other notices (`docs/voicemail.md`), it is sent
+once: if no relay takes it, it is logged and lost, and your PayPal
+account remains the record of what was paid.
 
 ## Not covered
 
