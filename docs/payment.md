@@ -18,9 +18,8 @@ instructions do, so give `delay_seconds` enough time to pay as well.
 ## Setting it up
 
 - `[payment].notifier_npub` is the Nostr identity that sends the payment
-  DMs. DMs from anyone else are ignored, so this is what keeps a stranger
-  from skipping a hold with a made-up payment, so that key belongs to the
-  notifier alone.
+  DMs. DMs from anyone else are ignored, so a stranger can't skip a hold
+  with a made-up payment; keep that key for the notifier alone.
 - `[payment].min_amount` is the smallest payment that skips the hold, in
   `[payment].currency` (default `"EUR"`).
 - The notifier sends to the bridge's npub (`bridge_nsec`'s public key) on
@@ -63,13 +62,23 @@ warning with the reason.
 
 `Payment/NostrPaymentListener.cs` checks that the gift wrap's seal and
 the message inside it are both by `notifier_npub`, then
-`Payment/PaymentMessage.cs` checks the JSON. The listener subscribes to
-gift wraps for the bridge from two days back (NIP-59 backdates a gift
-wrap by up to that much), and acts only on messages written in the last
-10 minutes, by the message's own `created_at`: the record of transactions
-already counted is kept in memory, so without that limit a restart would
-count the last two days' payments again. A restart can still count a
-payment from its last 10 minutes a second time.
+`Payment/PaymentMessage.cs` checks the JSON. A `transaction_id` counts
+once a day, so a notifier may safely resend a DM it isn't sure arrived.
+
+The listener subscribes to gift wraps for the bridge from two days back
+(NIP-59 backdates a gift wrap by up to that much), and acts only on
+messages written in the last 10 minutes, by the message's own
+`created_at`, and no more than 2 minutes ahead of sip2nostr's clock. The
+record of transactions already counted is kept in memory, so without that
+limit a restart would count the last two days' payments again; a restart
+can still count a payment from its last 10 minutes a second time. A
+payment DM that arrives too late, sent while sip2nostr was running, is
+logged as a warning: that caller paid without being put through.
+
+A relay that is down at startup, or drops later, is retried in the
+background, and the listener subscribes on it within a minute of it
+coming back; DMs sent meanwhile arrive then, if they're still recent
+enough to count.
 
 ## Matching the caller
 

@@ -82,5 +82,53 @@ public class NostrPaymentListenerTests : IAsyncDisposable
         Assert.False(await SkipsAsync());
     }
 
+    [Fact]
+    public async Task AnEventOtherThanAPrivateMessageIsIgnored()
+    {
+        var rumor = new EventBuilder(new Kind(1), PaymentMessageTests.Message()).FinalizeUnsigned(_notifier.PublicKey());
+        var wrap = await NostrSdkMethods.Nip59MakeGiftWrapAsync(_notifier, _bridge.PublicKey(), rumor, null, []);
+
+        await _listener.HandleGiftWrapAsync(wrap);
+
+        Assert.False(await SkipsAsync());
+    }
+
+    [Fact]
+    public async Task ADmDatedInTheFutureIsIgnored()
+    {
+        var dm = await DmAsync(_notifier, PaymentMessageTests.Message());
+        _time.Now -= NostrPaymentListener.MaxClockSkew + TimeSpan.FromMinutes(1);
+
+        await _listener.HandleGiftWrapAsync(dm);
+
+        Assert.False(await SkipsAsync());
+    }
+
+    [Fact]
+    public async Task ADmFromAClockSlightlyAheadCounts()
+    {
+        var dm = await DmAsync(_notifier, PaymentMessageTests.Message());
+        _time.Now -= TimeSpan.FromMinutes(1);
+
+        await _listener.HandleGiftWrapAsync(dm);
+
+        Assert.True(await SkipsAsync());
+    }
+
+    [Fact]
+    public async Task APaymentResentMuchLaterStillCountsOnce()
+    {
+        await _listener.HandleGiftWrapAsync(await DmAsync(_notifier, PaymentMessageTests.Message()));
+        Assert.True(await SkipsAsync());
+
+        _time.Now += TimeSpan.FromMinutes(30);
+        var resent = new EventBuilder(new Kind(14), PaymentMessageTests.Message())
+            .CustomCreatedAt(Timestamp.FromSecs((ulong)_time.Now.ToUnixTimeSeconds()))
+            .FinalizeUnsigned(_notifier.PublicKey());
+        await _listener.HandleGiftWrapAsync(await NostrSdkMethods.Nip59MakeGiftWrapAsync(_notifier, _bridge.PublicKey(), resent, null, []));
+
+        Assert.False(await SkipsAsync());
+    }
+
     public async ValueTask DisposeAsync() => await _listener.DisposeAsync();
 }
