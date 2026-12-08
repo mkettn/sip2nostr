@@ -49,6 +49,8 @@ rings you straight away, still waiting for you if you're on another call
 (below). The check is cancelled as soon as the delay is over, or the
 caller hangs up, so it never ends the wait for a busy callee. If the
 check fails, the warning is logged and the hold lasts its full delay.
+With `[payment].enabled`, a caller skips the hold by paying for it
+(`docs/payment.md`).
 
 ## When you're on another call
 

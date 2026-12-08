@@ -1314,6 +1314,50 @@ public class ConfigLoaderTests
         Assert.Equal(string.Empty, LoadHoldWithSound(121, "delay_seconds = 30"));
     }
 
+    private static string ValidPayment => $"enabled = true\nnotifier_npub = \"{TargetNpub}\"\nmin_amount = 1.50\n";
+
+    private static string LoadPayment(string paymentBody, bool holdEnabled = true)
+    {
+        var path = WriteTempConfig($"{NostrEnabledToml}\n\n[hold]\nenabled = {(holdEnabled ? "true" : "false")}\ndelay_seconds = 10\n\n[payment]\n{paymentBody}\n");
+        try
+        {
+            ConfigLoader.Load(path);
+            return string.Empty;
+        }
+        catch (ConfigurationException exception)
+        {
+            return exception.Message;
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Load_PaymentWithNotifierAndAmount_Succeeds() =>
+        Assert.Equal(string.Empty, LoadPayment(ValidPayment));
+
+    [Fact]
+    public void Load_PaymentWholeAmount_Succeeds() =>
+        Assert.Equal(string.Empty, LoadPayment($"enabled = true\nnotifier_npub = \"{TargetNpub}\"\nmin_amount = 2\n"));
+
+    [Fact]
+    public void Load_PaymentIsNotValidatedWhileTheHoldIsOff() =>
+        Assert.Equal(string.Empty, LoadPayment("enabled = true\ncurrency = \"euro\"", holdEnabled: false));
+
+    [Theory]
+    [InlineData("min_amount = 1.5", "notifier_npub")]
+    [InlineData("notifier_npub = \"npub1nope\"\nmin_amount = 1.5", "notifier_npub")]
+    [InlineData("notifier_npub = \"NOTIFIER\"", "min_amount")]
+    [InlineData("notifier_npub = \"NOTIFIER\"\nmin_amount = 0.0", "min_amount")]
+    [InlineData("notifier_npub = \"NOTIFIER\"\nmin_amount = nan", "min_amount")]
+    [InlineData("notifier_npub = \"NOTIFIER\"\nmin_amount = inf", "min_amount")]
+    [InlineData("notifier_npub = \"NOTIFIER\"\nmin_amount = 1e300", "min_amount")]
+    [InlineData("notifier_npub = \"NOTIFIER\"\nmin_amount = 1.5\ncurrency = \"eur\"", "currency")]
+    public void Load_InvalidPayment_Throws(string body, string key) =>
+        Assert.Contains($"[payment].{key}", LoadPayment("enabled = true\n" + body.Replace("NOTIFIER", TargetNpub)));
+
     private static string WriteTempConfig(string toml)
     {
         var path = Path.Combine(Path.GetTempPath(), $"sip2nostr-test-{Guid.NewGuid():N}.toml");

@@ -89,6 +89,16 @@ enabled = false
 # `sound` loops or is cut off.
 # delay_seconds = 20
 
+[payment]
+# A caller on hold who pays at least min_amount, with their phone number
+# in the payment's note, is put through straight away. sip2nostr learns
+# of payments from JSON DMs that notifier_npub sends the bridge; tell
+# callers how to pay in [hold].sound. Needs [hold]. See docs/payment.md.
+enabled = false
+# notifier_npub = "npub1..."
+# min_amount = 2.00
+# currency = "EUR"
+
 [voicemail]
 # Answering-machine fallback for when [nostr] is enabled but target_npub
 # never answers the call. Opt-in - disabled unless set to true. See
